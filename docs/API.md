@@ -228,6 +228,15 @@ if tv.is_on():
     print("TV is on")
 ```
 
+#### `get_power(timeout)`
+
+`True` if the TV is on, `False` in standby, `None` if it does not say.
+
+#### `login_rejected`
+
+After `connect()` returns `False`: whether the TV refused the login, rather than
+being off or unreachable.
+
 ### Volume Control
 
 #### `volume_up()`
@@ -252,6 +261,16 @@ Toggle mute.
 
 ```python
 tv.mute()
+```
+
+#### `set_mute(muted)`
+
+Mute or unmute. Sends the mute toggle only if the TV is not already in that
+state. The TV reports mute only when it changes, so until then it is assumed to
+be unmuted. `cached_muted` is `None` until it has.
+
+```python
+tv.set_mute(True)
 ```
 
 #### `get_volume(timeout)`
@@ -349,6 +368,26 @@ An app without a built-in shortcut is looked up in the TV's own app list. That
 raises `AppNotFoundError` if the TV does not list it, or `AppListTimeoutError`
 if the TV does not return a list. Both can be imported from `pyvidaa`.
 
+#### `get_app_icons(apps, timeout)` and `stop_casting()`
+
+Experimental: taken from the Vidaa app and not yet confirmed on a TV.
+
+### Keyboard
+
+`keyboard_open` is `True` while the on-screen keyboard is showing, and `None` if
+the TV has never reported it. `keyboard_text` is the text in the field.
+
+### Callbacks
+
+Assign these after creating the client. They run on the MQTT thread, so they must
+not call the client's methods.
+
+| Attribute | Called with |
+|-----------|-------------|
+| `on_keyboard_change` | `(is_open, text)` |
+| `on_sources_change` | nothing; the input list changed |
+| `on_apps_change` | nothing; the app list changed |
+
 ### State & Info
 
 #### `get_state(timeout)`
@@ -405,7 +444,8 @@ Enum for authentication methods.
 from pyvidaa import AuthMethod
 
 AuthMethod.STATIC   # Protocol < 3000 - fixed hisenseservice login, no token
-AuthMethod.LEGACY   # Protocol < 3000 - dynamic, no XOR username
+AuthMethod.LEGACY   # Older dynamic login. Also used by some TVs that report
+                    # 3000 or more, such as the 85U7H (3160)
 AuthMethod.MIDDLE   # Protocol 3000-3285
 AuthMethod.MODERN   # Protocol >= 3290
 ```

@@ -105,8 +105,7 @@ Accepts key names with or without `KEY_` prefix (case-insensitive).
 | `KEY_LEFT` | `left` |
 | `KEY_RIGHT` | `right` |
 | `KEY_OK` | `ok`, `enter` |
-| `KEY_BACK` | `back` |
-| `KEY_RETURNS` | `returns` |
+| `KEY_RETURNS` | `back`, `KEY_BACK`, `returns` |
 | `KEY_HOME` | `home` |
 | `KEY_MENU` | `menu` |
 | `KEY_EXIT` | `exit` |
@@ -218,9 +217,9 @@ Default prefix is `homeassistant`.
 
 ### Examples
 
-Media Player:
+Power Switch:
 ```
-homeassistant/media_player/hisense_10_0_0_194/config
+homeassistant/switch/hisense_10_0_0_194_power/config
 ```
 
 Navigation Button:

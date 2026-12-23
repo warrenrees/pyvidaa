@@ -58,7 +58,9 @@ The certificate ships inside the Vidaa Android app as a PKCS#12 keystore
 (`client_mobile_android.p12`):
 
 1. Obtain the Vidaa app APK and unzip it (`unzip vidaa.apk`).
-2. Locate `client_mobile_android.p12` among the app's assets.
+2. Locate the keystore. Its name inside the APK is shortened and changes between
+   versions (`res/3R.p12` in one), so list them with `unzip -l vidaa.apk | grep p12`.
+   After decoding with `apktool d vidaa.apk` it is `res/raw/client_mobile_android.p12`.
 3. Convert it to the PEM certificate + unencrypted key pyvidaa expects:
 
    ```bash
@@ -133,9 +135,13 @@ docker compose logs -f
 With the bridge running, the TV automatically appears in Home Assistant via MQTT discovery
 — no custom component required. You'll get:
 
-- **Media Player** entity with power, volume, source controls
+- **Power** and **Mute** switches, a **Volume** slider and a **Current App** sensor
 - **Navigation Buttons** for remote control
 - **App Launcher** select for streaming apps
+
+Home Assistant does not support media players over MQTT discovery. For a media
+player entity, use the [ha_vidaatv](https://github.com/warrenrees/ha_vidaatv)
+integration instead.
 
 ## Manual Installation
 

@@ -19,7 +19,11 @@ from pyvidaa.wol import wake_tv
 from pyvidaa.keys import ALL_KEYS, get_key
 
 from .config import expand_tv_configs, get_device_id, load_config, validate_config
-from .discovery import generate_all_discoveries, remove_all_discoveries
+from .discovery import (
+    generate_all_discoveries,
+    remove_all_discoveries,
+    retired_discovery_topics,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -514,6 +518,9 @@ class VidaaMQTTBridge:
             app_names = [app.get("name") for app in self._app_list if app.get("name")]
 
         discoveries = generate_all_discoveries(self.config, self.device_id, apps=app_names)
+
+        for topic in retired_discovery_topics(self.config, self.device_id):
+            self._broker_client.publish(topic, "", qos=0, retain=True)
 
         for topic, payload in discoveries:
             self._broker_client.publish(topic, json.dumps(payload), qos=0, retain=True)

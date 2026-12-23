@@ -30,52 +30,6 @@ def get_availability(device_id: str) -> list[dict]:
     ]
 
 
-def generate_media_player_discovery(config: dict, device_id: str, discovery_prefix: str) -> tuple[str, dict]:
-    """Generate media player discovery payload.
-
-    Returns:
-        Tuple of (topic, payload)
-    """
-    topic = f"{discovery_prefix}/media_player/hisense_{device_id}/config"
-
-    sources = ["TV", "HDMI1", "HDMI2", "HDMI3", "HDMI4", "AV", "Component"]
-
-    payload = {
-        "name": None,  # Use device name
-        "unique_id": f"hisense_{device_id}_media_player",
-        "object_id": f"hisense_{device_id}",
-        "device": get_device_info(config, device_id),
-        "availability": get_availability(device_id),
-        # State - use "on"/"off" for proper logbook events
-        "state_topic": f"hisense2mqtt/{device_id}/state/power",
-        "state_value_template": "{{ 'on' if value == 'ON' else 'off' }}",
-        # Commands
-        "command_topic": f"hisense2mqtt/{device_id}/set/power",
-        "payload_on": "ON",
-        "payload_off": "OFF",
-        # Volume
-        "volume_level_topic": f"hisense2mqtt/{device_id}/state/volume",
-        "volume_level_template": "{{ value | float / 100 }}",
-        "set_volume_topic": f"hisense2mqtt/{device_id}/set/volume",
-        # Mute
-        "mute_state_topic": f"hisense2mqtt/{device_id}/state/mute",
-        "mute_command_topic": f"hisense2mqtt/{device_id}/set/mute",
-        "payload_mute_on": "ON",
-        "payload_mute_off": "OFF",
-        # Source / Current App
-        "source_list": sources,
-        "source_topic": f"hisense2mqtt/{device_id}/state/source",
-        "source_command_topic": f"hisense2mqtt/{device_id}/set/source",
-        # Media info - shows current app
-        "media_title_topic": f"hisense2mqtt/{device_id}/state/app",
-        "media_title_template": "{{ value }}",
-        # Icon
-        "icon": "mdi:television",
-    }
-
-    return topic, payload
-
-
 def generate_power_switch_discovery(config: dict, device_id: str, discovery_prefix: str) -> tuple[str, dict]:
     """Generate switch for power control."""
     topic = f"{discovery_prefix}/switch/hisense_{device_id}_power/config"
@@ -215,9 +169,6 @@ def generate_all_discoveries(
     discovery_prefix = config.get("mqtt", {}).get("discovery_prefix", "homeassistant")
     discoveries = []
 
-    # Media player (main entity)
-    discoveries.append(generate_media_player_discovery(config, device_id, discovery_prefix))
-
     # Power switch (controllable)
     discoveries.append(generate_power_switch_discovery(config, device_id, discovery_prefix))
 
@@ -255,6 +206,15 @@ def generate_all_discoveries(
     return discoveries
 
 
+def retired_discovery_topics(config: dict, device_id: str) -> list[str]:
+    """Topics that earlier versions published and the broker still retains.
+
+    Home Assistant has no media_player over MQTT discovery and ignored it.
+    """
+    prefix = config.get("mqtt", {}).get("discovery_prefix", "homeassistant")
+    return [f"{prefix}/media_player/hisense_{device_id}/config"]
+
+
 def remove_all_discoveries(config: dict, device_id: str) -> list[str]:
     """Generate list of discovery topics to clear (for removal).
 
@@ -263,8 +223,7 @@ def remove_all_discoveries(config: dict, device_id: str) -> list[str]:
     """
     discovery_prefix = config.get("mqtt", {}).get("discovery_prefix", "homeassistant")
 
-    topics = [
-        f"{discovery_prefix}/media_player/hisense_{device_id}/config",
+    topics = retired_discovery_topics(config, device_id) + [
         f"{discovery_prefix}/switch/hisense_{device_id}_power/config",
         f"{discovery_prefix}/number/hisense_{device_id}_volume/config",
         f"{discovery_prefix}/switch/hisense_{device_id}_mute/config",
