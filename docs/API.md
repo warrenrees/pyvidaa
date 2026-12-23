@@ -204,7 +204,8 @@ tv.power()
 
 #### `power_on()`
 
-Turn TV on (uses Wake-on-LAN if TV is off).
+Turn TV on if it is in standby. Returns `False` without sending anything if the
+TV's state is unknown, because the power key is a toggle.
 
 ```python
 tv.power_on()
@@ -343,6 +344,10 @@ Launch an app by name.
 tv.launch_app("netflix")
 tv.launch_app("youtube")
 ```
+
+An app without a built-in shortcut is looked up in the TV's own app list. That
+raises `AppNotFoundError` if the TV does not list it, or `AppListTimeoutError`
+if the TV does not return a list. Both can be imported from `pyvidaa`.
 
 ### State & Info
 

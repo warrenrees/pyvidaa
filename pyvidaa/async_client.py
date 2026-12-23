@@ -106,7 +106,9 @@ class AsyncVidaaTV:
         """
         self._executor = executor or _get_executor()
         self._loop = loop
-        self._operation_lock = asyncio.Lock()
+        # Created on first use, see _get_operation_lock().
+        self._operation_lock: Optional[asyncio.Lock] = None
+        self._operation_lock_loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread_lock = threading.RLock()
         self._closed = False
 
@@ -164,6 +166,20 @@ class AsyncVidaaTV:
         if self._client is None:
             await self._run_in_executor(self._ensure_client)
 
+    def _get_operation_lock(self) -> asyncio.Lock:
+        """Return the lock for the running loop, creating it on first use.
+
+        Before Python 3.10 an asyncio.Lock binds to the current loop when it is
+        constructed, so one made in __init__ fails for a client built before
+        asyncio.run(). Work from different loops is still serialized by
+        _thread_lock.
+        """
+        loop = asyncio.get_running_loop()
+        if self._operation_lock is None or self._operation_lock_loop is not loop:
+            self._operation_lock = asyncio.Lock()
+            self._operation_lock_loop = loop
+        return self._operation_lock
+
     async def _run_in_executor(self, func: Callable, *args, _allow_closed=False, **kwargs) -> Any:
         """Run a sync function in the executor.
 
@@ -175,7 +191,7 @@ class AsyncVidaaTV:
         Returns:
             Function result
         """
-        async with self._operation_lock:
+        async with self._get_operation_lock():
             future = self._get_loop().run_in_executor(
                 self._executor,
                 partial(self._run_sync, func, *args, _allow_closed=_allow_closed, **kwargs),

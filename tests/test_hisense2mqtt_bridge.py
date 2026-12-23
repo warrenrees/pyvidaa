@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from hisense2mqtt.bridge import VidaaMQTTBridge
+from pyvidaa.client import AppNotFoundError
 
 
 def _bridge():
@@ -106,3 +108,20 @@ def test_maybe_refresh_token(monkeypatch, status, expect_refresh):
     bridge._maybe_refresh_token()
 
     assert bridge._tv.refresh_token.called is expect_refresh
+
+
+def test_failing_command_does_not_escape_broker_callback():
+    """An exception in this callback would end the broker's network thread."""
+    bridge = _bridge()
+    bridge._tv = MagicMock(is_connected=True)
+    bridge._tv.launch_app.side_effect = AppNotFoundError("not in the list")
+
+    def send(command, payload):
+        topic = f"hisense2mqtt/tv/set/{command}"
+        bridge._on_broker_message(None, None, SimpleNamespace(topic=topic, payload=payload))
+
+    send("app", b"nosuchapp")
+    send("key", b"UP")
+
+    bridge._tv.launch_app.assert_called_once_with("nosuchapp")
+    bridge._tv.send_key.assert_called_once_with("KEY_UP")

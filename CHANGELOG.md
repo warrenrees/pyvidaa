@@ -17,6 +17,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Lit_TAB`. There is no bulk-text command on the TV, so each character is sent
   individually.
 
+### Changed
+
+- `launch_app()` raises `AppNotFoundError` when the TV does not list the app, and
+  `AppListTimeoutError` when the TV does not return its app list. Both used to
+  return `False`. The `tv app` command and the MQTT bridge report them.
+- `power_on()` returns `False` instead of sending the power toggle when the TV's
+  state is unknown, since that could turn off a TV that was already on. `tv on`
+  says so and exits with an error.
+- `AsyncVidaaTV` runs one operation at a time. `async with` now closes the client
+  for good; `async_close()` does the same explicitly.
+- Saved pairings skip protocol detection, which took about 30 seconds when the
+  TV was off.
+
+### Fixed
+
+- Concurrent async calls could build several clients with the same MQTT client
+  ID, which then disconnected each other.
+- A reply is matched to its request by topic, so an unrelated message such as a
+  volume broadcast no longer answers it.
+- A token received while connected is used for later refreshes and reconnects.
+- `get_token_status()` no longer fails on a saved record without an expiry.
+- An error while handling a command no longer stops the MQTT bridge from
+  receiving further commands.
+
 ## [2.3.0] - 2026-08-04
 
 Version 2.2.7 was declared on the repository but never released; nothing was

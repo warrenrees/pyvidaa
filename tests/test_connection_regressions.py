@@ -4,6 +4,7 @@ import ast
 import asyncio
 import copy
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import timedelta
 import json
 import logging
@@ -44,8 +45,33 @@ def deliver(tv, topic, payload):
     tv._client._handle_on_message(message)
 
 
+@contextmanager
+def no_warnings():
+    # unittest's assertNoLogs() needs Python 3.10.
+    with patch.object(logging.Logger, 'callHandlers', autospec=True) as handle:
+        yield
+    records = [call.args[1] for call in handle.call_args_list]
+    noisy = [r.getMessage() for r in records
+             if r.name.startswith('pyvidaa') and r.levelno >= logging.WARNING]
+    assert not noisy, noisy
+
+
 def published():
     return SimpleNamespace(rc=mqtt.MQTT_ERR_SUCCESS)
+
+
+class EventLoopTests(unittest.TestCase):
+    def test_client_built_before_the_loop_serves_concurrent_calls(self):
+        # Python 3.8/3.9 bind an asyncio.Lock to the loop current at creation.
+        tv = ac.AsyncVidaaTV('tv.invalid')
+        tv._client = SimpleNamespace(send_key=lambda *a, **k: time.sleep(.02) or True)
+
+        async def press():
+            return await asyncio.gather(*(tv.async_send_key('KEY_UP') for _ in range(3)))
+
+        # A second asyncio.run() uses a new loop, which must work as well.
+        self.assertEqual(asyncio.run(press()), [True] * 3)
+        self.assertEqual(asyncio.run(press()), [True] * 3)
 
 
 class LifetimeTests(unittest.IsolatedAsyncioTestCase):
@@ -358,7 +384,7 @@ class StandbyCredentialTests(unittest.TestCase):
         from pyvidaa.protocol import AuthMethod
         with patch.object(VidaaTV, '_load_saved_credentials', return_value=self.credentials()), \
              patch('pyvidaa.client.detect_protocol', side_effect=AssertionError('Unexpected discovery')), \
-             self.assertNoLogs('pyvidaa', level='WARNING'):
+             no_warnings():
             for _ in range(5):
                 tv = self.construct()
                 self.assertEqual(tv.auth_method, AuthMethod.MODERN)
@@ -417,7 +443,7 @@ class StandbyCredentialTests(unittest.TestCase):
     def test_offline_metadata_is_quiet_but_explicit_command_fails(self):
         tv = make_tv()
         tv._connected = False
-        with self.assertNoLogs('pyvidaa', level='WARNING'), \
+        with no_warnings(), \
              patch.object(tv._client, 'publish', side_effect=AssertionError('Offline metadata must not publish')):
             self.assertIsNone(tv.get_sources(timeout=.01))
         with self.assertLogs('pyvidaa', level='WARNING'):
@@ -429,7 +455,7 @@ class WakeClientTests(unittest.TestCase):
     def test_offline_state_and_power_on_are_quiet_and_never_publish(self):
         tv = make_tv()
         tv._connected = False
-        with self.assertNoLogs('pyvidaa', level='WARNING'), patch.object(tv._client, 'publish') as publish:
+        with no_warnings(), patch.object(tv._client, 'publish') as publish:
             self.assertIsNone(tv.get_state(timeout=.01))
             self.assertFalse(tv.power_on())
         publish.assert_not_called()
