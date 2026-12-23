@@ -95,3 +95,26 @@ def test_client_cert_name(tmp_path):
     if hasattr(ssl._ssl, "_test_decode_cert"):
         assert client_cert_name(bundled_ca_path()) == "RemoteCA"
     assert client_cert_name(str(tmp_path / "missing.pem")) is None
+
+
+@pytest.mark.parametrize("name, warned", [
+    ("remoteclientmobile", True), ("VidaaAppAndroidV01", False), (None, False)])
+def test_refused_login_names_an_outdated_certificate(tv, monkeypatch, caplog, name, warned):
+    """The TV accepts the TLS connection, then refuses the login (#7)."""
+    monkeypatch.setattr("pyvidaa.certs.client_cert_name", lambda certfile: name)
+    tv._certs = ("vidaa_client.pem", "vidaa_client.key")
+    tv._login_rejected = False
+
+    for _ in range(3):  # one per login method tried
+        tv._on_connect(tv._client, None, None, 5)
+
+    assert caplog.text.count("remoteclientmobile") == int(warned)
+
+
+def test_no_certificate_warning_for_other_failures(tv, monkeypatch, caplog):
+    monkeypatch.setattr("pyvidaa.certs.client_cert_name", lambda certfile: "remoteclientmobile")
+    tv._certs = ("vidaa_client.pem", "vidaa_client.key")
+    tv._on_connect(tv._client, None, None, 3)
+    tv._certs = None
+    tv._on_connect(tv._client, None, None, 5)
+    assert "remoteclientmobile" not in caplog.text

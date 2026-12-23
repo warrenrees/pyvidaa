@@ -28,7 +28,12 @@ from .config import (
     TokenStorage,
     get_storage,
 )
-from .certs import MISSING_CERT_HELP, bundled_ca_path, resolve_client_certs
+from .certs import (
+    MISSING_CERT_HELP,
+    bundled_ca_path,
+    outdated_cert_hint,
+    resolve_client_certs,
+)
 from .credentials import generate_credentials
 from .keys import key_code
 from .protocol import AuthMethod, detect_protocol, get_auth_method, get_auth_method_order
@@ -702,6 +707,7 @@ class VidaaTV:
     def _on_connect(self, client, userdata, flags, rc):
         """Handle connection callback."""
         self._last_connack_rc = rc
+        first_rejection = rc in (4, 5) and not self._login_rejected
         # Not reset between fallback attempts, so a rejection stays visible
         # even if a later attempt fails for another reason.
         self._login_rejected = rc in (4, 5) or (self._login_rejected and rc != 0)
@@ -763,6 +769,10 @@ class VidaaTV:
             detail = reasons.get(rc, "unknown error")
             _LOGGER.error("Connection to %s:%s failed with code %s (%s)",
                           self.host, self.port, rc, detail)
+            # Once per connect, not once per login method tried.
+            hint = outdated_cert_hint(self._certs[0]) if first_rejection and self._certs else None
+            if hint:
+                _LOGGER.warning("%s", hint)
             # The TV rejected us; paho would otherwise keep reconnecting with
             # the same (already-rejected, and for dynamic auth already-stale)
             # credentials, logging the same error every couple of seconds.

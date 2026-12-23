@@ -79,12 +79,21 @@ Common issues and solutions for hisense2mqtt.
 Connection to 192.168.1.50:36669 failed with code 5 (not authorized ...)
 ```
 
-Code 5 arrives *after* the TLS handshake completes, so the client certificates
-are fine - the TV is rejecting the username/password/client_id.
+The TV accepted the encrypted connection but refused the login. The client
+certificate can still be the cause: some TVs accept the connection with an old
+certificate, or with none, and only then refuse. They may also show a message
+that your TV is "no longer compatible" with the app.
 
 **Solutions:**
 
-1. **Old firmware needs static credentials.** Check the reported protocol:
+1. **Use the certificate from the current Vidaa app.** Check which one you have:
+   ```bash
+   openssl x509 -in ~/.config/pyvidaa/certs/vidaa_client.pem -noout -subject
+   ```
+   It should say `VidaaAppAndroidV01`. Copies shared online are often the older
+   `remoteclientmobile`.
+
+2. **Old firmware needs static credentials.** Check the reported protocol:
    ```bash
    tv discover --method probe --verbose      # look for transport_protocol
    ```
@@ -97,17 +106,17 @@ are fine - the TV is rejecting the username/password/client_id.
    These TVs issue no token - they authorize the client_id after the PIN - so
    the pairing is stored without one.
 
-2. **Check the TV clock.** Dynamic credentials are time-based, so a wrong
+3. **Check the TV clock.** Dynamic credentials are time-based, so a wrong
    date/time, timezone, or DST setting on the TV gets them rejected.
 
-3. **Clear a stale saved token**, e.g. after a TV factory reset or a pairing
+4. **Clear a stale saved token**, e.g. after a TV factory reset or a pairing
    reset:
    ```bash
    tv auth clear
    tv auth pair
    ```
 
-4. **Confirm the MAC is right.** Dynamic credentials hash the TV's MAC; the TV
+5. **Confirm the MAC is right.** Dynamic credentials hash the TV's MAC; the TV
    recomputes it from its own. `tv config show` should list a real MAC, not the
    IP placeholder.
 

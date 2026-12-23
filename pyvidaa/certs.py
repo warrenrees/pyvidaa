@@ -74,6 +74,19 @@ def client_cert_name(certfile: str) -> Optional[str]:
     return next((value for rdn in subject for key, value in rdn if key == "commonName"), None)
 
 
+def outdated_cert_hint(certfile: str) -> Optional[str]:
+    """Return advice if the certificate is not the current app's, else None."""
+    name = client_cert_name(certfile)
+    if not name or name == CURRENT_CERT_NAME:
+        return None
+    return (
+        f"Your client certificate is '{name}'. The current Vidaa app uses "
+        f"'{CURRENT_CERT_NAME}', and some TVs refuse older ones, often saying "
+        "that the app is no longer compatible. Try the certificate and key from "
+        "the current app."
+    )
+
+
 def resolve_client_certs(
     certfile: Optional[str] = None,
     keyfile: Optional[str] = None,
