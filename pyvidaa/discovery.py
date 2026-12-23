@@ -14,6 +14,7 @@ import subprocess
 import json
 import time
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
@@ -564,6 +565,39 @@ def _probe_ip_port(
     return None
 
 
+def _keep_tvs(devices: Dict[str, DiscoveredTV]) -> Dict[str, DiscoveredTV]:
+    """Drop devices that are not VIDAA TVs, and fill in details for the rest.
+
+    SSDP is answered by any router, speaker or printer. A TV publishes the
+    descriptor that probe_ip() checks, names it in its SSDP location, or
+    answers on Hisense's own UDP port.
+    """
+    if not devices:
+        return devices
+    with ThreadPoolExecutor(max_workers=min(16, len(devices))) as pool:
+        probed = dict(zip(devices, pool.map(probe_ip, devices)))
+
+    tvs = {}
+    for ip, device in devices.items():
+        details = probed[ip]
+        if details is not None:
+            details.location = device.location
+            details.usn = device.usn
+            details.server = device.server
+            details.source = device.source
+            details.name = details.name or device.name
+            details.model = details.model or device.model
+            details.mac = details.mac or device.mac
+            tvs[ip] = details
+        elif device.source == "udp" or "/MediaServer/rendererdevicedesc.xml" in (
+            device.location or ""
+        ):
+            tvs[ip] = device
+        else:
+            _LOGGER.debug("Ignoring %s: not a VIDAA TV", ip)
+    return tvs
+
+
 def discover_all(
     timeout: float = 5.0,
     interface: Optional[str] = None,
@@ -578,7 +612,8 @@ def discover_all(
             If None, uses ["ssdp", "udp"] (active methods only).
 
     Returns:
-        Dictionary mapping IP addresses to DiscoveredTV objects.
+        Dictionary mapping IP addresses to DiscoveredTV objects. Devices that
+        are not VIDAA TVs are left out.
     """
     if methods is None:
         methods = ["ssdp", "udp"]
@@ -605,5 +640,6 @@ def discover_all(
             if ip not in found_devices:
                 found_devices[ip] = device
 
+    found_devices = _keep_tvs(found_devices)
     _LOGGER.info("Combined discovery complete, found %d device(s)", len(found_devices))
     return found_devices
