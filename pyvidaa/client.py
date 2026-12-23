@@ -17,6 +17,7 @@ import paho.mqtt.client as mqtt
 
 _LOGGER = logging.getLogger(__name__)
 
+from .keys import key_code
 from .config import (
     AUTH_MODE_DYNAMIC,
     AUTH_MODE_STATIC,
@@ -1291,12 +1292,16 @@ class VidaaTV:
         """Send a remote key press.
 
         Args:
-            key: Key constant (e.g., KEY_POWER, KEY_UP)
+            key: Key code, or the name of a constant in pyvidaa.keys (e.g.,
+                "KEY_POWER", "KEY_VOLUME_UP"). An unknown code is still sent,
+                since models differ.
             check_state: If True, check TV is on before sending (except power key)
 
         Returns:
             True if sent successfully
         """
+        key = key_code(key)
+
         # Skip state check for power key
         if check_state and key != "KEY_POWER":
             if not self._is_tv_on():

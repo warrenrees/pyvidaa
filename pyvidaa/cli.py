@@ -27,7 +27,7 @@ from .config import (
     AUTH_MODE_AUTO,
     DEFAULT_PORT,
 )
-from .keys import KEY_NAME_MAP, ALL_KEYS
+from .keys import ALL_KEYS, get_key
 from .wol import wake_tv, get_mac_from_ip
 
 
@@ -207,9 +207,7 @@ def cmd_volume(args):
 
 def cmd_key(args):
     """Send a key press."""
-    key = args.key.upper()
-    if not key.startswith("KEY_"):
-        key = f"KEY_{key}"
+    key = get_key(args.key)
 
     if key not in ALL_KEYS:
         # Try to find closest match
@@ -240,9 +238,9 @@ def cmd_keys(args):
     categories = {
         "Power": ["KEY_POWER"],
         "Navigation": ["KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_OK", "KEY_ENTER"],
-        "Menu": ["KEY_MENU", "KEY_HOME", "KEY_BACK", "KEY_RETURNS", "KEY_EXIT"],
+        "Menu": ["KEY_MENU", "KEY_HOME", "KEY_RETURNS", "KEY_EXIT"],
         "Volume": ["KEY_VOLUMEUP", "KEY_VOLUMEDOWN", "KEY_MUTE"],
-        "Playback": ["KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_FAST_FORWARD", "KEY_REWIND"],
+        "Playback": ["KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_FORWARDS", "KEY_BACK"],
         "Numbers": ["KEY_0", "KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5", "KEY_6", "KEY_7", "KEY_8", "KEY_9"],
         "Channels": ["KEY_CHANNELUP", "KEY_CHANNELDOWN"],
         "Colors": ["KEY_RED", "KEY_GREEN", "KEY_YELLOW", "KEY_BLUE"],
@@ -253,7 +251,8 @@ def cmd_keys(args):
         if available:
             print(f"  {cat}:")
             for k in available:
-                short = k.replace("KEY_", "").lower()
+                short = {"KEY_RETURNS": "back", "KEY_BACK": "rewind"}.get(
+                    k, k.replace("KEY_", "").lower())
                 print(f"    {short:20} ({k})")
 
     # Show other keys

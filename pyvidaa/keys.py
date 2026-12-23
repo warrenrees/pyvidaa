@@ -3,6 +3,8 @@
 Keys discovered from Vidaa APK decompilation (libmqttcrypt.so, SdkMqttPublishManager).
 """
 
+import re
+
 # Power
 KEY_POWER = "KEY_POWER"
 
@@ -41,6 +43,11 @@ KEY_STOP = "KEY_STOP"
 KEY_FAST_FORWARD = "KEY_FORWARDS"
 KEY_FORWARDS = "KEY_FORWARDS"  # Alias for hisense.py compatibility
 KEY_REWIND = "KEY_BACK"
+# The Vidaa app (1.02.007) lists KEY_BACKS beside KEY_FORWARDS and has no
+# KEY_BACK, so this may be the real rewind code. Not yet confirmed on a TV.
+KEY_BACKS = "KEY_BACKS"
+KEY_NEXT = "KEY_NEXT"
+KEY_PREVIOUS = "KEY_PREVIOUS"
 
 # Numbers
 KEY_0 = "KEY_0"
@@ -76,6 +83,20 @@ KEY_UDU_LEFT_MOUSE = "KEY_UDULEFTMOUSEKEYS"
 KEY_ZOOM_IN = "KEY_ZOOMIN"
 KEY_ZOOM_OUT = "KEY_ZOOMOUT"
 
+# Defined by the Vidaa app (1.02.007) but not used by any of its buttons, so
+# support varies by model.
+KEY_TV_MUTE = "KEY_TVMUTE"  # Mute on, unlike the KEY_MUTE toggle
+KEY_TV_UNMUTE = "KEY_TVUNMUTE"
+KEY_AUDIO_ONLY = "KEY_AUDIO"  # Screen off, sound on
+KEY_SOURCES = "KEY_SOURCES"
+KEY_EPG = "KEY_EPG"
+KEY_SEARCH = "KEY_SEARCH"
+KEY_FAVORITES = "KEY_FAVORITESS"
+KEY_SLEEP_TIMER = "KEY_SLEEPS"
+KEY_SAVE_POWER = "KEY_SAVEPOWERS"
+KEY_AUDIO_TRACKS = "KEY_AUDIOTRACKS"
+KEY_ZOOM = "KEY_ZOOM"
+
 # All keys for reference
 ALL_KEYS = [
     # Power
@@ -90,6 +111,7 @@ ALL_KEYS = [
     KEY_VOICE_UP, KEY_VOICE_DOWN,
     # Playback
     KEY_PLAY, KEY_PAUSE, KEY_STOP, KEY_FAST_FORWARD, KEY_REWIND,
+    KEY_BACKS, KEY_NEXT, KEY_PREVIOUS,
     # Numbers
     KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9,
     # Channel
@@ -100,6 +122,9 @@ ALL_KEYS = [
     KEY_SUBTITLE, KEY_INFO,
     # Mouse/Pointer
     KEY_LEFT_MOUSE, KEY_UDD_LEFT_MOUSE, KEY_UDU_LEFT_MOUSE, KEY_ZOOM_IN, KEY_ZOOM_OUT,
+    # Model dependent
+    KEY_TV_MUTE, KEY_TV_UNMUTE, KEY_AUDIO_ONLY, KEY_SOURCES, KEY_EPG, KEY_SEARCH,
+    KEY_FAVORITES, KEY_SLEEP_TIMER, KEY_SAVE_POWER, KEY_AUDIO_TRACKS, KEY_ZOOM,
 ]
 
 # Key name mapping for CLI
@@ -168,28 +193,43 @@ KEY_NAME_MAP = {
 }
 
 
+# Constant names whose value differs, e.g. KEY_VOLUME_UP -> KEY_VOLUMEUP.
+_CONSTANT_CODES = {
+    name: value
+    for name, value in list(globals().items())
+    if name.startswith("KEY_") and isinstance(value, str)
+}
+
+
+def key_code(key: str) -> str:
+    """Return the code the TV expects for a code or a constant's name.
+
+    A code is returned unchanged, so "KEY_BACK" stays KEY_BACK here even though
+    the KEY_BACK constant holds KEY_RETURNS. Use get_key() for names people type.
+    """
+    if key in ALL_KEYS:
+        return key
+    return _CONSTANT_CODES.get(key, key)
+
+
 def get_key(name: str) -> str:
-    """Get key constant from friendly name.
+    """Get the TV's key code from a name someone typed.
+
+    Case, a KEY_ prefix, and spaces, dashes or underscores do not matter:
+    "volume_up", "VolumeUp" and "KEY_VOLUME_UP" all give KEY_VOLUMEUP. "back"
+    and "KEY_BACK" both mean the Back button, KEY_RETURNS.
 
     Args:
         name: Key name (e.g., 'up', 'volumeup', 'power')
 
     Returns:
-        Key constant string (e.g., 'KEY_UP')
+        Key code (e.g., 'KEY_UP'). An unknown name comes back as KEY_<NAME>.
     """
-    name_lower = name.lower().strip()
+    upper = name.strip().upper()
+    bare = upper[4:] if upper.startswith("KEY_") else upper
 
-    # Check name map first
-    if name_lower in KEY_NAME_MAP:
-        return KEY_NAME_MAP[name_lower]
+    for candidate in (bare.lower(), re.sub(r"[\s_-]", "", bare.lower())):
+        if candidate in KEY_NAME_MAP:
+            return KEY_NAME_MAP[candidate]
 
-    # Try with KEY_ prefix
-    key_name = f"KEY_{name.upper()}"
-    if key_name in ALL_KEYS:
-        return key_name
-
-    # Return as-is if already a KEY_ constant
-    if name.startswith("KEY_"):
-        return name
-
-    return key_name
+    return key_code(f"KEY_{re.sub(r'[ -]', '_', bare)}")

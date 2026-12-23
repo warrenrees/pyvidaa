@@ -16,7 +16,7 @@ sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
 from pyvidaa.client import VidaaTV
 from pyvidaa.protocol import auth_mode_kwargs
 from pyvidaa.wol import wake_tv
-from pyvidaa.keys import ALL_KEYS
+from pyvidaa.keys import ALL_KEYS, get_key
 
 from .config import expand_tv_configs, get_device_id, load_config, validate_config
 from .discovery import generate_all_discoveries, remove_all_discoveries
@@ -278,9 +278,7 @@ class VidaaMQTTBridge:
 
     def _handle_key(self, payload: str):
         """Handle key command."""
-        key = payload.upper()
-        if not key.startswith("KEY_"):
-            key = f"KEY_{key}"
+        key = get_key(payload)
 
         if key not in ALL_KEYS:
             logger.warning(f"Unknown key: {payload}")
