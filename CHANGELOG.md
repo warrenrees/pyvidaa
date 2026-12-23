@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_token_status()` no longer fails on a saved record without an expiry.
 - An error while handling a command no longer stops the MQTT bridge from
   receiving further commands.
+- After pairing, the client reconnects with its new token. Until then the TV
+  accepted commands but sent back no replies, state or volume.
 - LEGACY TVs show a PIN when pairing, and the pairing is saved with the right
   login method (#3). State and volume requests no longer open PIN dialogs on them.
 - Turning the TV on or off works on firmware that never answers a state request.

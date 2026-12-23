@@ -67,10 +67,30 @@ def test_legacy_pairing_saves_the_token_with_its_method(tmp_path):
     storage = TokenStorage(tmp_path / "tokens.json")
     tv = _tv(AuthMethod.LEGACY, enable_persistence=True, storage=storage)
     _accept_pin(tv, token=True)
+    tv.connect = lambda **kwargs: True
 
     assert tv.authenticate("1234", timeout=1) is True
     saved = storage.get_token(host="tv.invalid")
     assert (saved["auth_method"], saved["access_token"]) == ("legacy", "A")
+
+
+@pytest.mark.parametrize("reconnected", [True, False])
+def test_pairing_reconnects_with_the_new_token(reconnected):
+    """The TV sends nothing back in the session that paired (seen on a 32A35HUV)."""
+    tv = _tv(AuthMethod.MODERN)
+    _accept_pin(tv, token=True)
+    passwords = []
+
+    def connect(**kwargs):
+        passwords.append(tv._client.password if hasattr(tv._client, "password") else tv._password)
+        assert kwargs["try_fallback"] is False  # would replace the paired client ID
+        return reconnected
+
+    tv.connect = connect
+
+    assert tv.authenticate("1234", timeout=1) is True  # paired and saved either way
+    assert passwords in (["A"], [b"A"])
+    assert tv._should_try_fallback() is False
 
 
 def test_legacy_pairing_without_a_token_is_not_saved_as_static(tmp_path):

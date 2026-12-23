@@ -481,6 +481,7 @@ def test_authenticate_returns_true_only_after_token_received():
         return True
 
     client._publish = fake_publish
+    client.connect = lambda **kwargs: True
     assert client.authenticate("1234", timeout=2) is True
     assert client._access_token == "ACCESS"
 

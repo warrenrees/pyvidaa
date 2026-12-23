@@ -1174,7 +1174,14 @@ class VidaaTV:
         # separate message; returning early raced with disconnect() and lost it).
         self._request_token()
         if self._access_token or self._token_event.wait(timeout):
-            return self._access_token is not None
+            if self._access_token is None:
+                return False
+            # The TV takes commands in the session that paired but sends nothing
+            # back: no replies, state or volume. A new one with the token works.
+            self._using_saved_creds = True
+            if not self.connect(timeout=timeout, try_fallback=False):
+                _LOGGER.warning("Paired, but could not reconnect with the new token")
+            return True
 
         if self._is_tokenless_auth():
             # Pre-dynamic firmware never issues a token: accepting the PIN IS
