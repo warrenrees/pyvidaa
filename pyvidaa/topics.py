@@ -25,6 +25,9 @@ TOPIC_LAUNCH_APP = "/remoteapp/tv/ui_service/{client}/actions/launchapp"
 TOPIC_GET_TV_INFO = "/remoteapp/tv/platform_service/{client}/actions/gettvinfo"
 TOPIC_GET_DEVICE_INFO = "/remoteapp/tv/platform_service/{client}/actions/getdeviceinfo"
 TOPIC_GET_CAPABILITY = "/remoteapp/tv/ui_service/{client}/actions/capability"
+# From the Vidaa app (1.02.007); not yet seen working on a TV.
+TOPIC_GET_APP_ICONS = "/remoteapp/tv/ui_service/{client}/actions/applisticon"
+TOPIC_STOP_CASTING = "/remoteapp/tv/ui_service/{client}/actions/dlnastop"
 
 # Response topics (subscribe to these)
 TOPIC_STATE_RESPONSE = "/remoteapp/mobile/broadcast/ui_service/state"
@@ -54,6 +57,20 @@ TOPIC_VIDAA_CONNECT_RESPONSE = "/remoteapp/mobile/{client}/ui_service/data/vidaa
 # mode the TV restricts source switching and app launches, so commands can be
 # accepted and then silently ignored.
 TOPIC_HOTEL_MODE = "/remoteapp/mobile/broadcast/ui_service/data/hotelmodechange"
+
+# From the Vidaa app (1.02.007); not yet seen on a TV.
+TOPIC_APP_ICONS_RESPONSE = "/remoteapp/mobile/{client}/ui_service/data/applisticon"
+# The on-screen keyboard: a message containing 1 when it opens, and the text
+# already in the field as {"vkbstatus": 1, "inputdata": "..."} or
+# {"vkb_status": 1, "input_data": "..."}.
+TOPIC_KEYBOARD = "/remoteapp/mobile/broadcast/platform_service/actions/vkbinvoke"
+TOPIC_KEYBOARD_TEXT = "/remoteapp/mobile/broadcast/platform_service/actions/bwsinputdata"
+TOPIC_KEYBOARD_TEXT_UI = "/remoteapp/mobile/broadcast/ui_service/data/txtinputdata"
+# An input or app was added, removed or changed. The app then asks for the list
+# again.
+TOPIC_SOURCE_INSERT = "/remoteapp/mobile/broadcast/platform_service/actions/sourceinsert"
+TOPIC_SOURCE_CHANGE = "/remoteapp/mobile/broadcast/ui_service/actions/sourcechange"
+TOPIC_APPS_CHANGE = "/remoteapp/mobile/broadcast/ui_service/actions/applistverchange"
 
 # Source IDs
 SOURCE_TV = "0"

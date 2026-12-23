@@ -274,6 +274,16 @@ class AsyncVidaaTV:
         return self._client.is_connected if self._client else False
 
     @property
+    def keyboard_open(self) -> Optional[bool]:
+        """Whether the on-screen keyboard is open, or None if never reported."""
+        return self._client.keyboard_open if self._client else None
+
+    @property
+    def keyboard_text(self) -> str:
+        """The text the TV last reported in the focused field."""
+        return self._client.keyboard_text if self._client else ""
+
+    @property
     def login_rejected(self) -> bool:
         """Whether the TV refused the last login, rather than being unreachable."""
         return self._client.login_rejected if self._client else False
@@ -656,6 +666,16 @@ class AsyncVidaaTV:
             List of app dicts or None
         """
         return await self._call("get_apps", timeout=timeout)
+
+    async def async_get_app_icons(
+        self, apps: List[dict], timeout: float = 5.0
+    ) -> Optional[List[dict]]:
+        """Ask for the icons of apps from async_get_apps(). Experimental."""
+        return await self._call("get_app_icons", apps, timeout=timeout)
+
+    async def async_stop_casting(self) -> bool:
+        """Stop media being cast to the TV. Experimental."""
+        return await self._call("stop_casting")
 
     async def async_launch_app(
         self, app_name: str, check_state: bool = False

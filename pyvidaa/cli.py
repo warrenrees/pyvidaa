@@ -9,7 +9,12 @@ import threading
 import time
 from typing import Optional
 
-from .certs import MISSING_CERT_HELP, resolve_client_certs
+from .certs import (
+    CURRENT_CERT_NAME,
+    MISSING_CERT_HELP,
+    client_cert_name,
+    resolve_client_certs,
+)
 from .client import AppListTimeoutError, AppNotFoundError, VidaaTV
 from .discovery import discover_all, discover_ssdp, discover_udp, probe_ip
 from .protocol import auth_mode_kwargs
@@ -1015,6 +1020,13 @@ def _quiet_mqtt_thread_excepthook(args):
                 "certificate (alert: certificate required).",
                 file=sys.stderr,
             )
+            name = client_cert_name(resolve_client_certs()[0])
+            if name and name != CURRENT_CERT_NAME:
+                print(
+                    f"Yours is '{name}'. The current Vidaa app uses "
+                    f"'{CURRENT_CERT_NAME}'; try that one.",
+                    file=sys.stderr,
+                )
         return
     _DEFAULT_THREAD_EXCEPTHOOK(args)
 

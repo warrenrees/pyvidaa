@@ -1,0 +1,97 @@
+"""Messages taken from the Vidaa app: keyboard, list changes, icons, casting."""
+
+import json
+import ssl
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from pyvidaa import topics
+from pyvidaa.certs import bundled_ca_path, client_cert_name
+from pyvidaa.client import VidaaTV
+
+
+@pytest.fixture
+def tv():
+    tv = VidaaTV("tv.invalid", use_ssl=False, enable_persistence=False)
+    tv._client = MagicMock()
+    tv._on_connect(tv._client, None, None, 0)
+    tv.on_state_change = MagicMock()
+    return tv
+
+
+def deliver(tv, topic, payload):
+    subscribed = [call.args[0] for call in tv._client.subscribe.call_args_list]
+    topic = topics.get_topic(topic, tv.client_id)
+    assert topic in subscribed
+    tv._on_message(None, None, SimpleNamespace(topic=topic, payload=payload))
+
+
+def test_keyboard_state_and_text(tv):
+    tv.on_keyboard_change = MagicMock()
+    assert (tv.keyboard_open, tv.keyboard_text) == (None, "")
+
+    deliver(tv, topics.TOPIC_KEYBOARD, b"1")
+    deliver(tv, topics.TOPIC_KEYBOARD_TEXT, b'{"vkbstatus": 1, "inputdata": "he"}')
+    deliver(tv, topics.TOPIC_KEYBOARD_TEXT_UI, b'{"vkb_status": 1, "input_data": "hey"}')
+    deliver(tv, topics.TOPIC_KEYBOARD_TEXT_UI, b'{"vkb_status": 1, "input_data": "hey"}')
+    assert (tv.keyboard_open, tv.keyboard_text) == (True, "hey")
+    deliver(tv, topics.TOPIC_KEYBOARD, b"0")
+
+    changes = [call.args for call in tv.on_keyboard_change.call_args_list]
+    assert changes == [(True, ""), (True, "he"), (True, "hey"), (False, "")]
+    # These are broadcasts, but say nothing about power.
+    assert tv.state == {}
+    tv.on_state_change.assert_not_called()
+
+
+@pytest.mark.parametrize("payload", [b"", b"\xff", b"[]", b"3", b'{"vkbstatus": null}'])
+def test_odd_keyboard_messages(tv, payload):
+    for topic in tv._KEYBOARD_TOPICS:
+        deliver(tv, topic, payload)
+    assert not tv.keyboard_open
+
+
+@pytest.mark.parametrize("topic", [topics.TOPIC_SOURCE_INSERT, topics.TOPIC_SOURCE_CHANGE])
+def test_changed_inputs_are_asked_for_again(tv, topic):
+    tv.on_sources_change = MagicMock()
+    tv._source_ids = {"hdmi1": "3"}
+    tv._source_ids_last_requested_at = 1.0
+
+    deliver(tv, topic, b"")
+
+    assert (tv._source_ids, tv._source_ids_last_requested_at) == ({}, None)
+    tv.on_sources_change.assert_called_once_with()
+
+
+def test_changed_apps(tv):
+    tv.on_apps_change = MagicMock()
+    deliver(tv, topics.TOPIC_APPS_CHANGE, b"12")
+    tv.on_apps_change.assert_called_once_with()
+
+
+def test_app_icons(tv):
+    apps = [{"name": "Netflix", "url": "netflix"}]
+    reply = [{"url": "netflix", "icon": "aWNvbg=="}]
+
+    def publish(topic, payload=""):
+        assert (topic, payload) == (topics.get_topic(topics.TOPIC_GET_APP_ICONS, tv.client_id), apps)
+        deliver(tv, topics.TOPIC_APP_ICONS_RESPONSE, json.dumps(reply).encode())
+        return True
+
+    tv._publish = publish
+    assert tv.get_app_icons(apps, timeout=0.1) == reply
+
+
+def test_stop_casting(tv):
+    tv._publish = MagicMock(return_value=True)
+    assert tv.stop_casting() is True
+    tv._publish.assert_called_once_with(
+        topics.get_topic(topics.TOPIC_STOP_CASTING, tv.client_id), "")
+
+
+def test_client_cert_name(tmp_path):
+    if hasattr(ssl._ssl, "_test_decode_cert"):
+        assert client_cert_name(bundled_ca_path()) == "RemoteCA"
+    assert client_cert_name(str(tmp_path / "missing.pem")) is None

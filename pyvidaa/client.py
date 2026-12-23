@@ -33,6 +33,15 @@ from .credentials import generate_credentials
 from .keys import key_code
 from .protocol import AuthMethod, detect_protocol, get_auth_method, get_auth_method_order
 from .topics import (
+    TOPIC_APP_ICONS_RESPONSE,
+    TOPIC_APPS_CHANGE,
+    TOPIC_GET_APP_ICONS,
+    TOPIC_KEYBOARD,
+    TOPIC_KEYBOARD_TEXT,
+    TOPIC_KEYBOARD_TEXT_UI,
+    TOPIC_SOURCE_CHANGE,
+    TOPIC_SOURCE_INSERT,
+    TOPIC_STOP_CASTING,
     APPS,
     CLIENT_ID,
     SOURCE_MAP,
@@ -117,6 +126,9 @@ class VidaaTV:
     _VOLUME_TYPES = (0, 1)
     _VOLUME_TYPE_MUTE = 2
 
+    _KEYBOARD_TOPICS = (TOPIC_KEYBOARD, TOPIC_KEYBOARD_TEXT, TOPIC_KEYBOARD_TEXT_UI)
+    _LIST_CHANGE_TOPICS = (TOPIC_SOURCE_INSERT, TOPIC_SOURCE_CHANGE, TOPIC_APPS_CHANGE)
+
     def __init__(
         self,
         host: str,
@@ -187,6 +199,12 @@ class VidaaTV:
         # Assign after construction if you care about hotel mode; adding it to
         # the constructor would change the signature for every caller.
         self.on_hotel_mode_change: Optional[Callable[[Optional[str]], None]] = None
+        # Likewise. These run on the MQTT thread, so they must not call back
+        # into this client: a request would wait for a reply only that thread
+        # can deliver. on_keyboard_change gets (is_open, text).
+        self.on_keyboard_change: Optional[Callable[[bool, str], None]] = None
+        self.on_sources_change: Optional[Callable[[], None]] = None
+        self.on_apps_change: Optional[Callable[[], None]] = None
         self.mac_address = mac_address
         self.use_dynamic_auth = use_dynamic_auth
         self.brand = brand
@@ -244,6 +262,9 @@ class VidaaTV:
         self._token_event = threading.Event()
         self._last_response: Optional[dict] = None
         self._state: dict = {}
+        # On-screen keyboard: None until the TV reports it
+        self._keyboard_open: Optional[bool] = None
+        self._keyboard_text = ""
         self._cached_volume: Optional[int] = None  # Cache volume from broadcasts
         # Mute status from broadcasts, or None until the TV reports one
         self._cached_muted: Optional[bool] = None
@@ -719,6 +740,9 @@ class VidaaTV:
                 get_topic(TOPIC_VIDAA_CONNECT_RESPONSE, self.client_id)
             )
             self._client.subscribe(TOPIC_HOTEL_MODE)
+            self._client.subscribe(get_topic(TOPIC_APP_ICONS_RESPONSE, self.client_id))
+            for topic in self._KEYBOARD_TOPICS + self._LIST_CHANGE_TOPICS:
+                self._client.subscribe(topic)
 
             # If we have a saved token, we're already authenticated
             if self._access_token:
@@ -770,6 +794,7 @@ class VidaaTV:
         # learned about its manners: a reboot or a firmware update may change
         # whether it answers.
         self._state = {}
+        self._keyboard_open, self._keyboard_text = None, ""
         self._state_unanswered = 0
         if rc == 0 or not was_connected:
             return
@@ -825,6 +850,22 @@ class VidaaTV:
             _LOGGER.info("TV reported hotel mode: %s", mode)
             if self.on_hotel_mode_change:
                 self.on_hotel_mode_change(mode)
+            return
+
+        # Broadcasts too, so they return early for the same reason.
+        if msg.topic in self._KEYBOARD_TOPICS:
+            self._handle_keyboard(msg)
+            return
+        if msg.topic in self._LIST_CHANGE_TOPICS:
+            if msg.topic == TOPIC_APPS_CHANGE:
+                callback = self.on_apps_change
+            else:
+                # Ask for the list again the next time an input is selected.
+                self._source_ids = {}
+                self._source_ids_last_requested_at = None
+                callback = self.on_sources_change
+            if callback:
+                callback()
             return
 
         # The TV acknowledging vidaa_app_connect. This confirms the request was
@@ -899,6 +940,29 @@ class VidaaTV:
                     self.on_state_change(payload)
         except ValueError:  # Bad JSON, or not UTF-8
             _LOGGER.debug("Ignoring malformed payload on %s", msg.topic)
+
+    def _handle_keyboard(self, msg):
+        """Record whether the on-screen keyboard is open, and its text."""
+        raw = msg.payload.decode("utf-8", errors="replace")
+        if msg.topic == TOPIC_KEYBOARD:
+            # The app only tests whether the message contains a 1.
+            is_open = "1" in raw
+            text = self._keyboard_text if is_open else ""
+        else:
+            try:
+                payload = json.loads(raw)
+                status = payload.get("vkbstatus", payload.get("vkb_status"))
+                text = payload.get("inputdata", payload.get("input_data"))
+            except (ValueError, AttributeError):
+                _LOGGER.debug("Ignoring malformed payload on %s", msg.topic)
+                return
+            is_open = str(status) == "1"
+            text = str(text or "")
+        if (is_open, text) == (self._keyboard_open, self._keyboard_text):
+            return
+        self._keyboard_open, self._keyboard_text = is_open, text
+        if self.on_keyboard_change:
+            self.on_keyboard_change(is_open, text)
 
     def _handle_auth_response(self, payload: dict):
         """Handle authentication response from TV.
@@ -1038,6 +1102,7 @@ class VidaaTV:
             TOPIC_GET_TV_INFO: (TOPIC_TV_INFO_RESPONSE,),
             TOPIC_GET_DEVICE_INFO: (TOPIC_DEVICE_INFO_RESPONSE,),
             TOPIC_GET_CAPABILITY: (TOPIC_CAPABILITY_RESPONSE,),
+            TOPIC_GET_APP_ICONS: (TOPIC_APP_ICONS_RESPONSE,),
         }
         responses = next((responses for request, responses in routes.items()
                           if get_topic(request, self.client_id) == topic), None)
@@ -1747,6 +1812,27 @@ class VidaaTV:
             return None
         return apps
 
+    def get_app_icons(self, apps: list, timeout: float = 5.0) -> Optional[list]:
+        """Ask for the icons of apps from get_apps(). Experimental.
+
+        Taken from the Vidaa app and not yet confirmed on a TV. The app asks
+        only for apps whose list entry has no "icon" of its own.
+
+        Returns:
+            List of app dicts with "url" and "icon", or None if not answered
+        """
+        icons = self._request(
+            get_topic(TOPIC_GET_APP_ICONS, self.client_id), apps, timeout=timeout
+        )
+        return icons if isinstance(icons, list) else None
+
+    def stop_casting(self) -> bool:
+        """Stop media being cast to the TV. Experimental.
+
+        Taken from the Vidaa app and not yet confirmed on a TV.
+        """
+        return self._publish(get_topic(TOPIC_STOP_CASTING, self.client_id), "")
+
     @_serialized
     def launch_app(self, app_name: str, check_state: bool = False) -> bool:
         """Launch an app.
@@ -1811,6 +1897,19 @@ class VidaaTV:
     def is_connected(self) -> bool:
         """Check if connected to TV."""
         return self._connected
+
+    @property
+    def keyboard_open(self) -> Optional[bool]:
+        """Whether the on-screen keyboard is open, or None if never reported.
+
+        send_text() needs it open.
+        """
+        return self._keyboard_open
+
+    @property
+    def keyboard_text(self) -> str:
+        """The text the TV last reported in the focused field."""
+        return self._keyboard_text
 
     @property
     def login_rejected(self) -> bool:
