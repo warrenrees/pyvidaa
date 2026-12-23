@@ -10,7 +10,7 @@ import time
 from typing import Optional
 
 from .certs import MISSING_CERT_HELP, resolve_client_certs
-from .client import VidaaTV
+from .client import AppListTimeoutError, AppNotFoundError, VidaaTV
 from .discovery import discover_all, discover_ssdp, discover_udp, probe_ip
 from .protocol import auth_mode_kwargs
 from .config import (
@@ -311,10 +311,13 @@ def cmd_app(args):
             else:
                 print("Could not get app list")
         else:
-            if tv.launch_app(args.name):
-                print(f"Launching: {args.name}")
-            else:
-                print(f"Failed to launch: {args.name}", file=sys.stderr)
+            try:
+                if tv.launch_app(args.name):
+                    print(f"Launching: {args.name}")
+                else:
+                    print(f"Failed to launch: {args.name}", file=sys.stderr)
+            except (AppListTimeoutError, AppNotFoundError) as e:
+                print(f"Failed to launch: {e}", file=sys.stderr)
         time.sleep(0.5)
         tv.disconnect()
     else:
@@ -605,10 +608,14 @@ def cmd_on(args):
     for attempt in range(6):
         if tv.connect(timeout=3):
             # Use smart power_on which checks state first
-            if tv.power_on():
-                print("TV is on!")
+            powered_on = tv.power_on()
             tv.disconnect()
-            return 0
+            if powered_on:
+                print("TV is on!")
+                return 0
+            print("Connected, but could not confirm whether the TV is on. "
+                  "KEY_POWER is a toggle, so it was not sent.", file=sys.stderr)
+            return 1
         if attempt < 5:
             print(f"Waiting... ({attempt + 1}/6)")
             time.sleep(2)

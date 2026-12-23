@@ -3,7 +3,7 @@
 Protocol details discovered from Vidaa APK decompilation.
 """
 
-from .client import VidaaTV, HisenseTV
+from .client import VidaaTV, HisenseTV, AppListTimeoutError, AppNotFoundError
 from .keys import (
     # Power
     KEY_POWER,
@@ -154,6 +154,8 @@ from .async_client import (
 __version__ = "2.3.0"
 __all__ = [
     "VidaaTV",
+    "AppListTimeoutError",
+    "AppNotFoundError",
     # Power
     "KEY_POWER",
     # Navigation

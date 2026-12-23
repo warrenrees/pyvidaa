@@ -194,7 +194,12 @@ class VidaaMQTTBridge:
         parts = topic.split("/")
         if len(parts) >= 4 and parts[2] == "set":
             command = parts[3]
-            self._handle_command(command, payload)
+            # An exception escaping this callback ends the broker client's
+            # network thread, and the bridge then ignores every later command.
+            try:
+                self._handle_command(command, payload)
+            except Exception as e:
+                logger.error(f"Command {command} failed: {e}")
 
     def _handle_command(self, command: str, payload: str):
         """Handle a command from MQTT."""
