@@ -368,7 +368,13 @@ An app without a built-in shortcut is looked up in the TV's own app list. That
 raises `AppNotFoundError` if the TV does not list it, or `AppListTimeoutError`
 if the TV does not return a list. Both can be imported from `pyvidaa`.
 
-#### `get_app_icons(apps, timeout)` and `stop_casting()`
+#### `get_app_icons(apps, timeout)`
+
+Returns app dicts with an `icon`. On the TV tested (32A35HUV), `icon` was the
+same as the `httpIcon` already in `get_apps()`: `data:image/png;base64,iconDownload`
+followed by the image's URL.
+
+#### `stop_casting()`
 
 Experimental: taken from the Vidaa app and not yet confirmed on a TV.
 

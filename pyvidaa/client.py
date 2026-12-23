@@ -1071,7 +1071,7 @@ class VidaaTV:
 
         Args:
             topic: MQTT topic
-            payload: Message payload (will be JSON encoded if dict)
+            payload: Message payload (JSON encoded if a dict or list)
 
         Returns:
             True if published successfully
@@ -1080,7 +1080,7 @@ class VidaaTV:
             _LOGGER.warning("Not connected to TV")
             return False
 
-        if isinstance(payload, dict):
+        if isinstance(payload, (dict, list)):
             payload = json.dumps(payload)
 
         result = self._client.publish(topic, payload)
@@ -1835,18 +1835,26 @@ class VidaaTV:
         return apps
 
     def get_app_icons(self, apps: list, timeout: float = 5.0) -> Optional[list]:
-        """Ask for the icons of apps from get_apps(). Experimental.
+        """Ask for the icons of apps from get_apps().
 
-        Taken from the Vidaa app and not yet confirmed on a TV. The app asks
-        only for apps whose list entry has no "icon" of its own.
+        Args:
+            apps: Entries from get_apps()
+            timeout: Timeout for all of them together
 
         Returns:
-            List of app dicts with "url" and "icon", or None if not answered
+            List of app dicts with "url" and "icon", or None if not answered. It
+            stops at the first app the TV does not answer for.
         """
-        icons = self._request(
-            get_topic(TOPIC_GET_APP_ICONS, self.client_id), apps, timeout=timeout
-        )
-        return icons if isinstance(icons, list) else None
+        topic = get_topic(TOPIC_GET_APP_ICONS, self.client_id)
+        deadline = time.monotonic() + timeout
+        icons = []
+        # The TV answers with one message per app, so ask for one at a time.
+        for app in apps:
+            reply = self._request(topic, [app], timeout=max(0, deadline - time.monotonic()))
+            if not isinstance(reply, list):
+                break
+            icons.extend(reply)
+        return icons or None
 
     def stop_casting(self) -> bool:
         """Stop media being cast to the TV. Experimental.

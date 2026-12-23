@@ -22,9 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `login_rejected` tells a refused login from a TV that is off.
 - A refused login now says so if your client certificate is not the one from the
   current Vidaa app (see #7).
-- From the Vidaa app 1.02.007, and not yet confirmed on a TV: `keyboard_open`,
-  `keyboard_text`, `on_keyboard_change`, `on_sources_change`, `on_apps_change`,
-  `get_app_icons()`, `stop_casting()`, and more key codes.
+- From the Vidaa app 1.02.007: `on_sources_change`, `on_apps_change`,
+  `get_app_icons()` and more key codes. Not yet confirmed on a TV:
+  `keyboard_open`, `keyboard_text`, `on_keyboard_change` and `stop_casting()`.
 
 ### Changed
 

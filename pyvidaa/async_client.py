@@ -674,7 +674,7 @@ class AsyncVidaaTV:
     async def async_get_app_icons(
         self, apps: List[dict], timeout: float = 5.0
     ) -> Optional[List[dict]]:
-        """Ask for the icons of apps from async_get_apps(). Experimental."""
+        """Ask for the icons of apps from async_get_apps()."""
         return await self._call("get_app_icons", apps, timeout=timeout)
 
     async def async_stop_casting(self) -> bool:

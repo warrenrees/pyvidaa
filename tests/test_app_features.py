@@ -71,17 +71,24 @@ def test_changed_apps(tv):
     tv.on_apps_change.assert_called_once_with()
 
 
-def test_app_icons(tv):
-    apps = [{"name": "Netflix", "url": "netflix"}]
-    reply = [{"url": "netflix", "icon": "aWNvbg=="}]
-
+@pytest.mark.parametrize("answered, expected", [
+    ({"netflix", "youtube"}, ["netflix", "youtube"]),
+    ({"netflix"}, ["netflix"]),
+    (set(), None),
+])
+def test_app_icons(tv, answered, expected):
+    """The TV sends a separate message for each app, seen on a 32A35HUV."""
     def publish(topic, payload=""):
-        assert (topic, payload) == (topics.get_topic(topics.TOPIC_GET_APP_ICONS, tv.client_id), apps)
-        deliver(tv, topics.TOPIC_APP_ICONS_RESPONSE, json.dumps(reply).encode())
+        assert topic == topics.get_topic(topics.TOPIC_GET_APP_ICONS, tv.client_id)
+        for app in payload:
+            if app["url"] in answered:
+                deliver(tv, topics.TOPIC_APP_ICONS_RESPONSE,
+                        json.dumps([{"url": app["url"], "icon": "aWNvbg=="}]).encode())
         return True
 
     tv._publish = publish
-    assert tv.get_app_icons(apps, timeout=0.1) == reply
+    icons = tv.get_app_icons([{"url": "netflix"}, {"url": "youtube"}], timeout=0.1)
+    assert (icons and [icon["url"] for icon in icons]) == expected
 
 
 def test_stop_casting(tv):
@@ -118,3 +125,14 @@ def test_no_certificate_warning_for_other_failures(tv, monkeypatch, caplog):
     tv._certs = None
     tv._on_connect(tv._client, None, None, 5)
     assert "remoteclientmobile" not in caplog.text
+
+
+def test_a_list_is_sent_as_json(tv):
+    """paho refuses a list: "payload must be a string, bytearray, int, float or None"."""
+    tv._connected = True
+    tv._client = MagicMock()
+    tv._client.publish.return_value.rc = 0
+    apps = [{"name": "Netflix", "url": "netflix"}]
+
+    assert tv._publish("topic", apps) is True
+    assert json.loads(tv._client.publish.call_args.args[1]) == apps
