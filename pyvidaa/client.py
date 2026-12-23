@@ -1110,6 +1110,15 @@ class VidaaTV:
         """
         return self._auth_method == AuthMethod.STATIC
 
+    def _queries_show_pin(self) -> bool:
+        """Whether asking for state or volume opens a PIN dialog on the TV.
+
+        LEGACY firmware answers gettvstate and getvolume that way even when
+        paired, and never with data (seen on an 85U7H). Its broadcasts arrive
+        normally, so the last broadcast values are used instead.
+        """
+        return self._auth_method == AuthMethod.LEGACY
+
     def _request_token(self, refresh_token: str = ""):
         """Request access token (new or refreshed).
 
@@ -1477,6 +1486,8 @@ class VidaaTV:
         Returns:
             Volume level (0-100) or None if failed
         """
+        if self._queries_show_pin():
+            return self._cached_volume
         topic = get_topic(TOPIC_GET_VOLUME, self.client_id)
         response = self._request(topic, timeout=timeout)
         if response:
@@ -1612,6 +1623,8 @@ class VidaaTV:
         """
         if not self._connected:
             return None
+        if self._queries_show_pin():
+            return self._state or None
         self._state_event.clear()
 
         # Send request to trigger state broadcast

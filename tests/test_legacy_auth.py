@@ -80,3 +80,20 @@ def test_legacy_pairing_without_a_token_is_not_saved_as_static(tmp_path):
 
     assert tv.authenticate("1234", timeout=0.05) is False
     assert storage.get_token(host="tv.invalid") is None
+
+
+def test_state_and_volume_come_from_broadcasts_only():
+    tv = _tv(AuthMethod.LEGACY)
+    assert tv.get_state(timeout=0.05) is None
+    assert tv.get_volume(timeout=0.05) is None
+
+    def broadcast(topic, payload):
+        tv._on_message(None, None, SimpleNamespace(topic=topic, payload=json.dumps(payload).encode()))
+
+    broadcast("/remoteapp/mobile/broadcast/ui_service/state", {"statetype": "livetv"})
+    broadcast("/remoteapp/mobile/broadcast/platform_service/actions/volumechange",
+              {"volume_type": 0, "volume_value": 12})
+
+    assert tv.get_state(timeout=0.05) == {"statetype": "livetv"}
+    assert tv.get_volume(timeout=0.05) == 12
+    assert tv.sent == []
