@@ -43,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bridge: a TV that is off stays `online`, so Home Assistant can turn it on.
   `offline` means the bridge is stopped or the TV refuses its login.
 - Bridge: the `media_player` discovery message is gone, because Home Assistant
-  does not support it. Use `ha_vidaatv` for a media player.
+  does not support it. For a media player, use the VIDAA Smart TV integration
+  (https://github.com/stevene1919/vidaa); `ha_vidaatv` is no longer developed.
 - Settings are saved to the file they were loaded from, not always
   `./config.yaml`, and values from the environment are left out.
 - `discover_all()` returns only VIDAA TVs.
