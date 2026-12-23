@@ -320,8 +320,8 @@ New devices must be paired with the TV before commands will work. Pairing involv
 
 ### Playback
 - `KEY_PLAY`, `KEY_PAUSE`, `KEY_STOP`
-- `KEY_FORWARDS`, and `KEY_BACKS` or `KEY_BACK` (rewind). The app defines only
-  `KEY_BACKS`; which one TVs accept is not confirmed
+- `KEY_FORWARDS`, `KEY_BACKS` (rewind). `KEY_BACK` is not in the app and did
+  nothing on a 32A35HUV
 
 ### Numbers
 - `KEY_0` through `KEY_9`

@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `get_volume()` early.
 - Back sent `KEY_BACK` instead of `KEY_RETURNS` from the bridge and `tv key`, and
   `KEY_FAST_FORWARD` and `KEY_REWIND` were sent as is.
+- Rewind sends `KEY_BACKS`. `KEY_BACK` did nothing on the TV tested.
 - Bridge: power and mute commands could do the opposite of what was asked, the
   bridge did not reconnect after a dropped session, an open settings menu counted
   as off, and `auth_mode` was ignored under `tvs:`.

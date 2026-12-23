@@ -42,9 +42,9 @@ KEY_PAUSE = "KEY_PAUSE"
 KEY_STOP = "KEY_STOP"
 KEY_FAST_FORWARD = "KEY_FORWARDS"
 KEY_FORWARDS = "KEY_FORWARDS"  # Alias for hisense.py compatibility
-KEY_REWIND = "KEY_BACK"
-# The Vidaa app (1.02.007) lists KEY_BACKS beside KEY_FORWARDS and has no
-# KEY_BACK, so this may be the real rewind code. Not yet confirmed on a TV.
+# KEY_BACKS rewinds YouTube on a 32A35HUV; KEY_BACK does nothing there, and the
+# Vidaa app does not define it.
+KEY_REWIND = "KEY_BACKS"
 KEY_BACKS = "KEY_BACKS"
 KEY_NEXT = "KEY_NEXT"
 KEY_PREVIOUS = "KEY_PREVIOUS"
@@ -207,7 +207,7 @@ def key_code(key: str) -> str:
     A code is returned unchanged, so "KEY_BACK" stays KEY_BACK here even though
     the KEY_BACK constant holds KEY_RETURNS. Use get_key() for names people type.
     """
-    if key in ALL_KEYS:
+    if key in ALL_KEYS or key == "KEY_BACK":  # Other TVs may know it as a code
         return key
     return _CONSTANT_CODES.get(key, key)
 

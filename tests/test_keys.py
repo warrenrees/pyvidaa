@@ -12,7 +12,7 @@ from pyvidaa.keys import ALL_KEYS, get_key
     ("back", "KEY_RETURNS"),
     ("KEY_BACK", "KEY_RETURNS"),
     ("returns", "KEY_RETURNS"),
-    ("rewind", "KEY_BACK"),
+    ("rewind", "KEY_BACKS"),
     ("volume_up", "KEY_VOLUMEUP"),
     ("KEY_VOLUME_UP", "KEY_VOLUMEUP"),
     ("vol_down", "KEY_VOLUMEDOWN"),
@@ -39,7 +39,7 @@ def test_unknown_name_is_not_a_known_key():
 
 @pytest.mark.parametrize("key, sent", [
     ("KEY_FAST_FORWARD", "KEY_FORWARDS"),  # sent by ha_vidaatv
-    ("KEY_REWIND", "KEY_BACK"),
+    ("KEY_REWIND", "KEY_BACKS"),
     ("KEY_VOLUME_UP", "KEY_VOLUMEUP"),
     ("KEY_BACK", "KEY_BACK"),  # an exact code is never reinterpreted
     ("KEY_FUTURE", "KEY_FUTURE"),

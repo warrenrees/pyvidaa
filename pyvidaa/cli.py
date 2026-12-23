@@ -258,7 +258,7 @@ def cmd_keys(args):
         "Navigation": ["KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_OK", "KEY_ENTER"],
         "Menu": ["KEY_MENU", "KEY_HOME", "KEY_RETURNS", "KEY_EXIT"],
         "Volume": ["KEY_VOLUMEUP", "KEY_VOLUMEDOWN", "KEY_MUTE"],
-        "Playback": ["KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_FORWARDS", "KEY_BACK"],
+        "Playback": ["KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_FORWARDS", "KEY_BACKS"],
         "Numbers": ["KEY_0", "KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5", "KEY_6", "KEY_7", "KEY_8", "KEY_9"],
         "Channels": ["KEY_CHANNELUP", "KEY_CHANNELDOWN"],
         "Colors": ["KEY_RED", "KEY_GREEN", "KEY_YELLOW", "KEY_BLUE"],
@@ -269,7 +269,7 @@ def cmd_keys(args):
         if available:
             print(f"  {cat}:")
             for k in available:
-                short = {"KEY_RETURNS": "back", "KEY_BACK": "rewind"}.get(
+                short = {"KEY_RETURNS": "back", "KEY_BACKS": "rewind"}.get(
                     k, k.replace("KEY_", "").lower())
                 print(f"    {short:20} ({k})")
 

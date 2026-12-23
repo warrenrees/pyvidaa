@@ -119,7 +119,7 @@ Accepts key names with or without `KEY_` prefix (case-insensitive).
 | `KEY_PAUSE` | `pause` |
 | `KEY_STOP` | `stop` |
 | `KEY_FORWARDS` | `forwards`, `ff` |
-| `KEY_BACK` | `rewind`, `rw` |
+| `KEY_BACKS` | `rewind`, `rw` |
 | `KEY_RED` | `red` |
 | `KEY_GREEN` | `green` |
 | `KEY_YELLOW` | `yellow` |
