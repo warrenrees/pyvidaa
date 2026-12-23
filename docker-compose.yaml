@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   hisense2mqtt:
     build: .
@@ -12,8 +10,11 @@ services:
     volumes:
       # Mount config file
       - ./config.yaml:/app/config.yaml:ro
-      # Mount certificates
+      # Mount certificates (vidaa_client.pem and vidaa_client.key)
       - ./certs:/app/certs:ro
+      # Mount the pairing. Pair first by running 'tv auth pair' in this folder,
+      # because Docker creates a directory if the file does not exist.
+      # - ./tokens.json:/app/tokens.json
 
     environment:
       - TZ=America/New_York

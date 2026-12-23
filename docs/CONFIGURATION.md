@@ -75,7 +75,9 @@ TLS support for the broker connection is not yet implemented. For secure connect
 | `host` | string | - | **Yes** | TV IP address |
 | `port` | int | `36669` | No | TV MQTT port |
 | `mac` | string | `null` | No | TV MAC address for WoL |
-| `uuid` | string | - | **Yes** | Paired device UUID |
+| `mac_wifi`, `mac_ethernet` | string | `null` | No | More addresses to wake; only the interface in use responds |
+| `uuid` | string | - | **Yes**, except with static login | Paired device UUID |
+| `auth_mode` | string | `auto` | No | `auto`, `dynamic`, or `static` for older firmware |
 | `name` | string | `Hisense TV` | No | Display name in HA |
 | `brand` | string | `his` | No | Brand identifier |
 

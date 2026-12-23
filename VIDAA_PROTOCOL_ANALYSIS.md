@@ -9,7 +9,7 @@ Analysis of the Hisense Vidaa remote app (APK) to understand TV communication pr
 | MQTT Port | `36669` |
 | Protocol | MQTT v3.1.1 over TLS |
 | P12 Password | `186e990688070325a1c4b0ce275d2388` |
-| Client keystore | `res/3R.p12` (cert `CN=VidaaAppAndroidV01` + key) |
+| Client keystore | `res/raw/client_mobile_android.p12` once decoded with apktool; the name inside the APK is shortened, e.g. `res/3R.p12` (cert `CN=VidaaAppAndroidV01` + key) |
 | Truststore | `res/dM.bks` (root `CN=RemoteCA`, alias `mykey`) |
 
 ## Connection Details
@@ -37,7 +37,8 @@ Serial: 12 (0xc)
 ```bash
 # 1. Unzip APK and find the P12 file
 unzip -l vidaa.apk | grep -i p12
-# Usually at: assets/client_mobile_android.p12
+# e.g. res/3R.p12: the name is shortened and changes between versions.
+# After `apktool d vidaa.apk` it is res/raw/client_mobile_android.p12
 
 # 2. Extract certificate and key
 openssl pkcs12 -in client_mobile_android.p12 -out client_cert.pem -clcerts -nokeys \
@@ -214,7 +215,9 @@ Format: `/remoteapp/tv/{service}/{client_id}/actions/{action}`
 
 ### Response Topics (Subscribe)
 
-**IMPORTANT:** Wildcard subscriptions (`#`, `+`) are **DENIED** by the TV. You must subscribe to specific topics.
+**Wildcards:** a 32A35HUV (`V0002.09.01O.P0814`) accepts `/remoteapp/#`. Earlier
+notes said the TV denies `#` and `+`, so other firmware may; `tv sniff` reports
+which yours does. Code should subscribe to specific topics.
 
 Format: `/remoteapp/mobile/{client_id}/{service}/data/{data_type}`
 
@@ -317,7 +320,8 @@ New devices must be paired with the TV before commands will work. Pairing involv
 
 ### Playback
 - `KEY_PLAY`, `KEY_PAUSE`, `KEY_STOP`
-- `KEY_FORWARDS`, `KEY_BACK` (rewind)
+- `KEY_FORWARDS`, `KEY_BACKS` (rewind). `KEY_BACK` is not in the app and did
+  nothing on a 32A35HUV
 
 ### Numbers
 - `KEY_0` through `KEY_9`
@@ -503,7 +507,7 @@ Payload: {"authNum":"1234"}
 ### Commands Not Working
 - Verify UUID is paired (volume test)
 - Check client_id format matches expected pattern
-- Ensure subscriptions succeeded (no wildcard denial)
+- Ensure subscriptions succeeded (some firmware may refuse wildcards)
 
 ### Debugging
 ```bash

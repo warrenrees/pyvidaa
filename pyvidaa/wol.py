@@ -1,8 +1,16 @@
 """Wake-on-LAN support for Hisense TV."""
 
+import logging
 import socket
-import struct
-from typing import Optional
+import time
+from typing import Iterable, Optional, Union
+
+_LOGGER = logging.getLogger(__name__)
+
+# How the Vidaa app (1.02.007) wakes a TV.
+VIDAA_WOL_PORT = 33129
+_VIDAA_REPEATS = 5
+_VIDAA_INTERVAL = 0.1
 
 
 def create_magic_packet(mac_address: str) -> bytes:
@@ -30,46 +38,54 @@ def create_magic_packet(mac_address: str) -> bytes:
     return b"\xff" * 6 + mac_bytes * 16
 
 
-def send_wol(mac_address: str, broadcast: str = "255.255.255.255", port: int = 9) -> bool:
+def send_wol(
+    mac_address: str,
+    broadcast: str = "255.255.255.255",
+    port: int = 9,
+    padding: bytes = b"",
+) -> bool:
     """Send a Wake-on-LAN magic packet.
 
     Args:
         mac_address: TV's MAC address
         broadcast: Broadcast address (default: 255.255.255.255)
         port: WoL port (default: 9, can also use 7)
+        padding: Extra bytes to send after the packet
 
     Returns:
         True if packet was sent successfully
     """
     try:
-        packet = create_magic_packet(mac_address)
+        packet = create_magic_packet(mac_address) + padding
 
         # Create UDP socket with broadcast enabled
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-
-        # Send to broadcast address
-        sock.sendto(packet, (broadcast, port))
-        sock.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.sendto(packet, (broadcast, port))
 
         return True
     except Exception as e:
-        print(f"WoL error: {e}")
+        _LOGGER.warning("Wake-on-LAN packet to %s:%s failed: %s", broadcast, port, e)
         return False
 
 
-def wake_tv(mac_address: str, subnet: Optional[str] = None) -> bool:
+def wake_tv(
+    mac_address: Union[str, Iterable[str]], subnet: Optional[str] = None
+) -> bool:
     """Wake up the TV using Wake-on-LAN.
 
-    Sends magic packet to multiple broadcast addresses for reliability.
+    Sends to the usual ports and, like the Vidaa app, five times to port 33129
+    with six zero bytes after the packet. Takes about half a second.
 
     Args:
-        mac_address: TV's MAC address
+        mac_address: TV's MAC address, or several. Only the interface in use
+            wakes the TV, so pass both Wi-Fi and Ethernet when they are known.
         subnet: Optional subnet (e.g., "10.0.0" to use 10.0.0.255)
 
     Returns:
         True if packets were sent
     """
+    macs = [mac_address] if isinstance(mac_address, str) else list(mac_address)
     broadcasts = ["255.255.255.255"]
 
     # Add subnet-specific broadcast if provided
@@ -77,11 +93,19 @@ def wake_tv(mac_address: str, subnet: Optional[str] = None) -> bool:
         broadcasts.append(f"{subnet}.255")
 
     success = False
-    for bcast in broadcasts:
-        # Try both common WoL ports
-        for port in [9, 7]:
-            if send_wol(mac_address, bcast, port):
-                success = True
+    for mac in macs:
+        for bcast in broadcasts:
+            # Try both common WoL ports
+            for port in [9, 7]:
+                if send_wol(mac, bcast, port):
+                    success = True
+
+    for attempt in range(_VIDAA_REPEATS if success else 0):
+        if attempt:
+            time.sleep(_VIDAA_INTERVAL)
+        for mac in macs:
+            for bcast in broadcasts:
+                send_wol(mac, bcast, VIDAA_WOL_PORT, padding=b"\x00" * 6)
 
     return success
 

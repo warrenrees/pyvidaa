@@ -4,11 +4,11 @@ Detects the transport protocol version from the TV's UPnP XML descriptor
 and selects the appropriate authentication method.
 """
 
+import http.client
 import logging
 import re
 import time
 import urllib.request
-import urllib.error
 import xml.etree.ElementTree as ET
 from enum import Enum
 from typing import List, Optional
@@ -41,6 +41,7 @@ def detect_protocol(
     timeout: float = 5.0,
     retries: int = 2,
     retry_delay: float = 0.5,
+    max_time: float = 12.0,
 ) -> Optional[int]:
     """Detect transport protocol version from TV's UPnP XML descriptor.
 
@@ -55,50 +56,52 @@ def detect_protocol(
         retries: Extra attempts on transient network errors (these TVs
             intermittently drop off the network, e.g. EHOSTUNREACH)
         retry_delay: Seconds to wait between attempts
+        max_time: Stop starting new attempts after this many seconds, so a TV
+            that is off does not hold up the caller
 
     Returns:
         Transport protocol version as integer, or None if detection fails
     """
     candidate_ports = [port] if port is not None else list(UPNP_PORTS)
-    for candidate in candidate_ports:
-        version = _detect_protocol_port(
-            host, candidate, timeout, retries, retry_delay
-        )
-        if version is not None:
-            return version
+    deadline = time.monotonic() + max_time
+    error: Optional[Exception] = None
+
+    # Try every port before repeating one, so a port that never answers cannot
+    # use up the time meant for the other.
+    for attempt in range(retries + 1):
+        if attempt:
+            time.sleep(retry_delay)
+        for candidate in list(candidate_ports):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                xml_content = _fetch_descriptor(host, candidate, min(timeout, remaining))
+            except (OSError, http.client.HTTPException, UnicodeDecodeError) as e:
+                _LOGGER.debug("Protocol fetch from %s:%s failed (attempt %d/%d): %s",
+                              host, candidate, attempt + 1, retries + 1, e)
+                error = e
+                continue
+            version = _parse_protocol(xml_content)
+            if version is not None:
+                return version
+            candidate_ports.remove(candidate)  # Asking again gives the same answer
+
+    if error is not None:
+        _LOGGER.warning("Failed to fetch protocol info from %s: %s", host, error)
     return None
 
 
-def _detect_protocol_port(
-    host: str,
-    port: int,
-    timeout: float,
-    retries: int,
-    retry_delay: float,
-) -> Optional[int]:
-    """Detect the transport protocol from a single host:port descriptor."""
+def _fetch_descriptor(host: str, port: int, timeout: float) -> str:
+    """Download the UPnP descriptor."""
     url = f"http://{host}:{port}/MediaServer/rendererdevicedesc.xml"
+    _LOGGER.debug("Fetching protocol info from %s", url)
+    with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as response:
+        return response.read().decode('utf-8')
 
-    xml_content = None
-    for attempt in range(retries + 1):
-        try:
-            _LOGGER.debug("Fetching protocol info from %s (attempt %d/%d)",
-                          url, attempt + 1, retries + 1)
-            request = urllib.request.Request(url)
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                xml_content = response.read().decode('utf-8')
-            break
-        except urllib.error.URLError as e:
-            if attempt < retries:
-                _LOGGER.debug("Protocol fetch failed (%s), retrying...", e)
-                time.sleep(retry_delay)
-                continue
-            _LOGGER.warning("Failed to fetch protocol info: %s", e)
-            return None
 
-    if xml_content is None:
-        return None
-
+def _parse_protocol(xml_content: str) -> Optional[int]:
+    """Find transport_protocol in a UPnP descriptor."""
     try:
         # Parse XML and find transport_protocol
         root = ET.fromstring(xml_content)

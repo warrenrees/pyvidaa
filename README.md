@@ -6,9 +6,10 @@
 Python library (`pyvidaa`) and Docker MQTT bridge (`hisense2mqtt`) for controlling
 Hisense/Vidaa Smart TVs over MQTT.
 
-> **Home Assistant users:** the native HA custom component now lives in its own repository,
-> [**ha_vidaatv**](https://github.com/warrenrees/ha_vidaatv) (installable via HACS). This
-> repository is the underlying library and the standalone MQTT bridge.
+> **Home Assistant users:** for a native integration, use
+> [**VIDAA Smart TV**](https://github.com/stevene1919/vidaa) by stevene1919 (available in HACS).
+> It is a separate project and does not use this library. The earlier `ha_vidaatv` integration
+> is no longer developed. This repository is the Python library and the standalone MQTT bridge.
 
 > **Disclaimer:** pyvidaa is an independent, community-maintained project and is not affiliated with, endorsed by, or sponsored by Hisense or VIDAA. "VIDAA" and "Hisense" are trademarks of their respective owners; their use here is purely descriptive.
 
@@ -38,8 +39,7 @@ warning and falls back to plain TLS.)
 pyvidaa searches for `vidaa_client.pem` (certificate) and `vidaa_client.key`
 (private key), in this order:
 
-1. Paths passed explicitly — `certfile=` / `keyfile=` in the library, or the
-   certificate step of the Home Assistant config flow.
+1. Paths passed explicitly — `certfile=` / `keyfile=` in the library.
 2. `$PYVIDAA_CERT_DIR`
 3. `~/.config/pyvidaa/certs/`  ← recommended for CLI / bridge installs
 4. `./certs/` next to a source checkout (development only)
@@ -49,8 +49,8 @@ mkdir -p ~/.config/pyvidaa/certs
 cp vidaa_client.pem vidaa_client.key ~/.config/pyvidaa/certs/
 ```
 
-For the Home Assistant integration, place the files under your HA config directory
-as prompted by the setup flow.
+The VIDAA Smart TV integration for Home Assistant has its own
+[certificate guide](https://github.com/stevene1919/vidaa/blob/main/docs/certificates.md).
 
 ### Extracting it from the Vidaa app
 
@@ -58,7 +58,9 @@ The certificate ships inside the Vidaa Android app as a PKCS#12 keystore
 (`client_mobile_android.p12`):
 
 1. Obtain the Vidaa app APK and unzip it (`unzip vidaa.apk`).
-2. Locate `client_mobile_android.p12` among the app's assets.
+2. Locate the keystore. Its name inside the APK is shortened and changes between
+   versions (`res/3R.p12` in one), so list them with `unzip -l vidaa.apk | grep p12`.
+   After decoding with `apktool d vidaa.apk` it is `res/raw/client_mobile_android.p12`.
 3. Convert it to the PEM certificate + unencrypted key pyvidaa expects:
 
    ```bash
@@ -133,9 +135,13 @@ docker compose logs -f
 With the bridge running, the TV automatically appears in Home Assistant via MQTT discovery
 — no custom component required. You'll get:
 
-- **Media Player** entity with power, volume, source controls
+- **Power** and **Mute** switches, a **Volume** slider and a **Current App** sensor
 - **Navigation Buttons** for remote control
 - **App Launcher** select for streaming apps
+
+Home Assistant does not support media players over MQTT discovery. For a media
+player entity, use the [VIDAA Smart TV](https://github.com/stevene1919/vidaa)
+integration instead.
 
 ## Manual Installation
 
@@ -272,7 +278,7 @@ See [docs/API.md](docs/API.md) for full API reference.
 
 - [API Reference](docs/API.md)
 - [Configuration Reference](docs/CONFIGURATION.md)
-- [Home Assistant Integration](https://github.com/warrenrees/ha_vidaatv) (separate repository)
+- [VIDAA Smart TV for Home Assistant](https://github.com/stevene1919/vidaa) (separate project)
 - [MQTT Topics](docs/MQTT_TOPICS.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Protocol Analysis](VIDAA_PROTOCOL_ANALYSIS.md)

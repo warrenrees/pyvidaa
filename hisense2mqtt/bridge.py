@@ -13,15 +13,23 @@ import paho.mqtt.client as mqtt
 
 # Import from sibling package
 sys.path.insert(0, str(__file__).rsplit("/", 2)[0])
-from pyvidaa.client import VidaaTV
+from pyvidaa.client import VidaaTV, is_sleeping
 from pyvidaa.protocol import auth_mode_kwargs
 from pyvidaa.wol import wake_tv
-from pyvidaa.keys import ALL_KEYS
+from pyvidaa.keys import ALL_KEYS, get_key
 
 from .config import expand_tv_configs, get_device_id, load_config, validate_config
-from .discovery import generate_all_discoveries, remove_all_discoveries
+from .discovery import (
+    generate_all_discoveries,
+    remove_all_discoveries,
+    retired_discovery_topics,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# After a power command, how long a poll may still see the TV's old state.
+POWER_SETTLE_SECONDS = 5
 
 
 def _ipv4_broadcast_subnet(host: str) -> Optional[str]:
@@ -53,14 +61,18 @@ class VidaaMQTTBridge:
         self.running = False
 
         # State tracking
-        self._power_state = "OFF"
+        self._power_state: Optional[str] = None  # Unknown until the TV reports it
+        self._power_sent_at = float("-inf")
         self._volume = 0
         self._mute = False
         self._source = "unknown"
-        self._available = False
+        # Offline means the TV refuses our login. A TV that is merely off stays
+        # available, or Home Assistant could not be used to turn it on.
+        self._available = True
         self._tv_info: Optional[dict] = None  # Device info from TV
         self._app_list: list[dict] = []  # Apps from TV
         self._app_names: dict[str, str] = {}  # Map lowercase -> pretty name
+        self._apps_changed = False
 
         # MQTT client for broker (Home Assistant)
         self._broker_client: Optional[mqtt.Client] = None
@@ -70,7 +82,8 @@ class VidaaMQTTBridge:
 
         # Threading
         self._poll_thread: Optional[threading.Thread] = None
-        self._reconnect_thread: Optional[threading.Thread] = None
+        # Commands and polling run on different threads and may both reconnect.
+        self._connect_lock = threading.RLock()
 
     def _setup_broker_client(self):
         """Set up MQTT broker client."""
@@ -123,6 +136,11 @@ class VidaaMQTTBridge:
             on_state_change=self._on_tv_state_change,
             **auth_mode_kwargs(tv_config.get("auth_mode")),
         )
+        self._tv.on_apps_change = self._on_apps_change
+
+    def _on_apps_change(self):
+        """Note that the app list changed; the poll thread fetches it."""
+        self._apps_changed = True
 
     def _resolve_brand(self, tv_config: dict) -> str:
         """Resolve the TV brand for dynamic-auth credentials.
@@ -170,8 +188,10 @@ class VidaaMQTTBridge:
             if self.config.get("options", {}).get("discovery", True):
                 self._publish_discovery()
 
-            # Publish availability
-            self._publish_availability(True)
+            # Publish what we know: messages are dropped while disconnected
+            self._publish_availability(self._available)
+            if self._power_state:
+                self._publish_state("power", self._power_state)
 
         else:
             logger.error(f"Failed to connect to MQTT broker: {rc}")
@@ -224,26 +244,41 @@ class VidaaMQTTBridge:
 
         if payload == "ON":
             # Try Wake-on-LAN first if configured
-            mac = self.config.get("tv", {}).get("mac")
-            if mac and self.config.get("options", {}).get("wake_on_lan", True):
-                logger.info(f"Sending Wake-on-LAN to {mac}")
-                tv_host = self.config.get("tv", {}).get("host", "")
-                subnet = _ipv4_broadcast_subnet(tv_host)
-                wake_tv(mac, subnet)
+            tv_config = self.config.get("tv", {})
+            macs = {tv_config.get(k) for k in ("mac", "mac_wifi", "mac_ethernet")} - {None, ""}
+            if macs and self.config.get("options", {}).get("wake_on_lan", True):
+                logger.info(f"Sending Wake-on-LAN to {', '.join(sorted(macs))}")
+                subnet = _ipv4_broadcast_subnet(tv_config.get("host", ""))
+                wake_tv(sorted(macs), subnet)
                 time.sleep(3)
 
             # Connect to TV (guards against self._tv being None during startup)
             if self._ensure_tv_connected():
-                # Send power on (some TVs need this after WoL)
-                self._tv.power()
-                self._power_state = "ON"
-                self._publish_state("power", "ON")
+                # Some TVs need the key after WoL. It is a toggle, so
+                # power_on() sends it only if the TV reports standby.
+                if self._tv.power_on():
+                    self._power_sent_at = time.monotonic()
+                    self._set_power("ON")
+                else:
+                    logger.warning("TV did not say whether it is on; power key not sent")
 
         elif payload == "OFF":
             if self._ensure_tv_connected():
-                self._tv.power()
-                self._power_state = "OFF"
-                self._publish_state("power", "OFF")
+                if self._tv.power_off():
+                    self._power_sent_at = time.monotonic()
+                    self._set_power("OFF")
+                else:
+                    logger.warning("TV did not say whether it is on; power key not sent")
+
+        else:
+            logger.warning(f"Unknown power command: {payload}")
+
+    def _set_power(self, power: str):
+        """Record the power state and publish it if it changed."""
+        if self._power_state != power:
+            self._power_state = power
+            self._publish_state("power", power)
+            logger.info(f"TV power state: {power}")
 
     def _handle_volume(self, payload: str):
         """Handle volume command."""
@@ -255,32 +290,46 @@ class VidaaMQTTBridge:
             return
 
         if self._ensure_tv_connected():
-            self._tv.set_volume(volume)
-            self._volume = volume
-            self._publish_state("volume", str(volume))
+            if self._tv.set_volume(volume):
+                self._volume = volume
+                self._publish_state("volume", str(volume))
+            else:
+                logger.warning("Volume was not sent")
 
     def _handle_mute(self, payload: str):
         """Handle mute command."""
+        payload = payload.upper()
+        if payload not in ("ON", "OFF", "TOGGLE"):
+            logger.warning(f"Unknown mute command: {payload}")
+            return
+
         if self._ensure_tv_connected():
-            self._tv.mute()
-            # Toggle mute state
-            self._mute = not self._mute
-            self._publish_state("mute", "ON" if self._mute else "OFF")
+            # The TV only has a mute toggle. Use what it last reported, or
+            # what we last did if it has not reported anything.
+            muted = self._tv.cached_muted
+            if muted is None:
+                muted = self._mute
+            wanted = not muted if payload == "TOGGLE" else payload == "ON"
+            if wanted != muted and not self._tv.mute():
+                logger.warning("Mute was not sent")
+                return
+            self._mute = wanted
+            self._publish_state("mute", "ON" if wanted else "OFF")
 
     def _handle_source(self, payload: str):
         """Handle source command."""
         source = payload.lower().replace(" ", "")
 
         if self._ensure_tv_connected():
-            self._tv.set_source(source)
-            self._source = payload
-            self._publish_state("source", payload)
+            if self._tv.set_source(source):
+                self._source = payload
+                self._publish_state("source", payload)
+            else:
+                logger.warning(f"Could not select source: {payload}")
 
     def _handle_key(self, payload: str):
         """Handle key command."""
-        key = payload.upper()
-        if not key.startswith("KEY_"):
-            key = f"KEY_{key}"
+        key = get_key(payload)
 
         if key not in ALL_KEYS:
             logger.warning(f"Unknown key: {payload}")
@@ -302,11 +351,12 @@ class VidaaMQTTBridge:
 
     def _ensure_tv_connected(self) -> bool:
         """Ensure TV is connected, attempt reconnect if not."""
-        if self._tv and self._tv.is_connected:
-            return True
+        with self._connect_lock:
+            if self._tv and self._tv.is_connected:
+                return True
 
-        logger.info("TV not connected, attempting to connect...")
-        return self._connect_tv()
+            logger.info("TV not connected, attempting to connect...")
+            return self._connect_tv()
 
     def _connect_tv(self) -> bool:
         """Connect to TV.
@@ -314,30 +364,43 @@ class VidaaMQTTBridge:
         Rebuilds the client first so an expired access token is refreshed from
         the still-valid refresh token instead of being replayed and rejected.
         """
-        try:
-            self._setup_tv_client()
-            if self._tv.connect(timeout=10):
+        with self._connect_lock:
+            try:
+                self._setup_tv_client()
+                connected = self._tv.connect(timeout=10)
+                rejected = not connected and self._tv.login_rejected
+            except Exception as e:
+                logger.error(f"Error connecting to TV: {e}")
+                connected = rejected = False
+
+            self._set_available(not rejected)
+            if connected:
                 logger.info("Connected to TV")
-                self._available = True
-                self._publish_availability(True)
-
-                # Fetch device info from TV
                 self._fetch_device_info()
-
-                # Fetch app list from TV
                 self._fetch_app_list()
-
                 return True
+
+            if rejected:
+                logger.error(
+                    "The TV refused the login - pair again with 'tv --ip %s auth pair'",
+                    self.config.get("tv", {}).get("host"),
+                )
             else:
-                logger.warning("Failed to connect to TV")
-                self._available = False
-                self._publish_availability(False)
-                return False
-        except Exception as e:
-            logger.error(f"Error connecting to TV: {e}")
-            self._available = False
-            self._publish_availability(False)
+                logger.info("Could not connect to the TV; it is probably off")
+                self._set_off()
             return False
+
+    def _set_available(self, available: bool):
+        """Record availability and publish it if it changed."""
+        if self._available != available:
+            self._available = available
+            self._publish_availability(available)
+
+    def _set_off(self):
+        """Report the TV as off."""
+        if self._power_state != "OFF":
+            self._set_power("OFF")
+            self._publish_state("app", "Off")
 
     def _fetch_device_info(self):
         """Fetch device info from TV and update config."""
@@ -407,19 +470,9 @@ class VidaaMQTTBridge:
 
         state_type = state.get("statetype")
 
-        # Detect power state from TV broadcasts
-        if state_type == "fake_sleep_0":
-            # TV is off (standby)
-            if self._power_state != "OFF":
-                self._power_state = "OFF"
-                self._publish_state("power", "OFF")
-                logger.info("TV power state: OFF (standby)")
-        elif state_type in ("app", "livetv", "remote_launcher", "sourceswitch", "hdmi"):
-            # TV is on
-            if self._power_state != "ON":
-                self._power_state = "ON"
-                self._publish_state("power", "ON")
-                logger.info(f"TV power state: ON ({state_type})")
+        # Only one state means standby. Any other, such as an open settings
+        # menu (remote_setting), means the TV is on.
+        self._set_power("OFF" if is_sleeping(state) else "ON")
 
         # Handle source changes
         if state_type == "sourceswitch":
@@ -472,6 +525,9 @@ class VidaaMQTTBridge:
             app_names = [app.get("name") for app in self._app_list if app.get("name")]
 
         discoveries = generate_all_discoveries(self.config, self.device_id, apps=app_names)
+
+        for topic in retired_discovery_topics(self.config, self.device_id):
+            self._broker_client.publish(topic, "", qos=0, retain=True)
 
         for topic, payload in discoveries:
             self._broker_client.publish(topic, json.dumps(payload), qos=0, retain=True)
@@ -548,13 +604,28 @@ class VidaaMQTTBridge:
 
                     logger.info("Polling TV state...")
 
-                    # Get current state (statetype, app, etc)
-                    state = self._tv.get_state(timeout=3)
-                    if state:
+                    if self._apps_changed:
+                        self._apps_changed = False
+                        self._fetch_app_list()
+
+                    # Some TVs only broadcast changes, so there may be a power
+                    # state but no details (statetype, app, etc) yet
+                    power = self._tv.get_power(timeout=3)
+                    state = self._tv.state
+                    if time.monotonic() - self._power_sent_at < POWER_SETTLE_SECONDS:
+                        logger.debug("Poll: waiting for the TV to report the power change")
+                    elif state:
                         logger.info(f"Poll: statetype={state.get('statetype')}, name={state.get('name', 'N/A')}")
                         self._process_state(state)
+                    elif power is not None:
+                        self._set_power("ON" if power else "OFF")
                     else:
-                        logger.warning("Poll: get_state returned None")
+                        logger.debug("Poll: the TV did not report its state")
+
+                    muted = self._tv.cached_muted
+                    if muted is not None and muted != self._mute:
+                        self._mute = muted
+                        self._publish_state("mute", "ON" if muted else "OFF")
 
                     # Get volume
                     volume = self._tv.get_volume(timeout=3)
@@ -564,16 +635,8 @@ class VidaaMQTTBridge:
 
                 else:
                     logger.debug(f"TV not connected (tv={self._tv is not None}, connected={self._tv.is_connected if self._tv else False})")
-                    # Try to reconnect
-                    if self._power_state == "ON":
-                        # TV might have turned off
-                        self._power_state = "OFF"
-                        self._publish_state("power", "OFF")
-                        self._publish_state("app", "Off")
-
-                    if not self._available:
-                        logger.info("Attempting to reconnect to TV...")
-                        self._connect_tv()
+                    # Reports the TV as off if this fails
+                    self._ensure_tv_connected()
 
             except Exception as e:
                 logger.error(f"Poll error: {e}", exc_info=True)

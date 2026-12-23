@@ -28,11 +28,25 @@ from .config import (
     TokenStorage,
     get_storage,
 )
-from .certs import MISSING_CERT_HELP, bundled_ca_path, resolve_client_certs
+from .certs import (
+    MISSING_CERT_HELP,
+    bundled_ca_path,
+    outdated_cert_hint,
+    resolve_client_certs,
+)
 from .credentials import generate_credentials
-from .keys import ALL_KEYS
+from .keys import key_code
 from .protocol import AuthMethod, detect_protocol, get_auth_method, get_auth_method_order
 from .topics import (
+    TOPIC_APP_ICONS_RESPONSE,
+    TOPIC_APPS_CHANGE,
+    TOPIC_GET_APP_ICONS,
+    TOPIC_KEYBOARD,
+    TOPIC_KEYBOARD_TEXT,
+    TOPIC_KEYBOARD_TEXT_UI,
+    TOPIC_SOURCE_CHANGE,
+    TOPIC_SOURCE_INSERT,
+    TOPIC_STOP_CASTING,
     APPS,
     CLIENT_ID,
     SOURCE_MAP,
@@ -112,6 +126,14 @@ class VidaaTV:
 
     _SOURCE_RETRY_INTERVAL_SECONDS = 60.0
 
+    # volume_type values: the TV's speakers, and an external amplifier such as
+    # a soundbar on ARC/eARC. The TV reports whichever is in use.
+    _VOLUME_TYPES = (0, 1)
+    _VOLUME_TYPE_MUTE = 2
+
+    _KEYBOARD_TOPICS = (TOPIC_KEYBOARD, TOPIC_KEYBOARD_TEXT, TOPIC_KEYBOARD_TEXT_UI)
+    _LIST_CHANGE_TOPICS = (TOPIC_SOURCE_INSERT, TOPIC_SOURCE_CHANGE, TOPIC_APPS_CHANGE)
+
     def __init__(
         self,
         host: str,
@@ -182,6 +204,12 @@ class VidaaTV:
         # Assign after construction if you care about hotel mode; adding it to
         # the constructor would change the signature for every caller.
         self.on_hotel_mode_change: Optional[Callable[[Optional[str]], None]] = None
+        # Likewise. These run on the MQTT thread, so they must not call back
+        # into this client: a request would wait for a reply only that thread
+        # can deliver. on_keyboard_change gets (is_open, text).
+        self.on_keyboard_change: Optional[Callable[[bool, str], None]] = None
+        self.on_sources_change: Optional[Callable[[], None]] = None
+        self.on_apps_change: Optional[Callable[[], None]] = None
         self.mac_address = mac_address
         self.use_dynamic_auth = use_dynamic_auth
         self.brand = brand
@@ -209,6 +237,7 @@ class VidaaTV:
         # the TV is off or unreachable, and retrying other auth methods there
         # would just multiply the connect timeout.
         self._last_connack_rc: Optional[int] = None
+        self._login_rejected = False
         self._response_event = threading.Event()
         self._operation_lock = threading.RLock()
         self._response_lock = threading.Lock()
@@ -238,8 +267,12 @@ class VidaaTV:
         self._token_event = threading.Event()
         self._last_response: Optional[dict] = None
         self._state: dict = {}
+        # On-screen keyboard: None until the TV reports it
+        self._keyboard_open: Optional[bool] = None
+        self._keyboard_text = ""
         self._cached_volume: Optional[int] = None  # Cache volume from broadcasts
-        self._cached_muted: bool = False  # Cache mute status from broadcasts
+        # Mute status from broadcasts, or None until the TV reports one
+        self._cached_muted: Optional[bool] = None
         self._source_ids: Dict[str, str] = {}
         self._source_ids_last_requested_at: Optional[float] = None
 
@@ -546,6 +579,7 @@ class VidaaTV:
                 pass
             self._connected = False
             self._last_connack_rc = None
+            self._login_rejected = False
 
             # Paho's TCP timeout is separate from our CONNACK wait below.
             self._client.connect_timeout = timeout
@@ -673,6 +707,10 @@ class VidaaTV:
     def _on_connect(self, client, userdata, flags, rc):
         """Handle connection callback."""
         self._last_connack_rc = rc
+        first_rejection = rc in (4, 5) and not self._login_rejected
+        # Not reset between fallback attempts, so a rejection stays visible
+        # even if a later attempt fails for another reason.
+        self._login_rejected = rc in (4, 5) or (self._login_rejected and rc != 0)
         if rc == 0:
             self._connected = True
             _LOGGER.info("Connected to TV at %s:%s", self.host, self.port)
@@ -708,6 +746,9 @@ class VidaaTV:
                 get_topic(TOPIC_VIDAA_CONNECT_RESPONSE, self.client_id)
             )
             self._client.subscribe(TOPIC_HOTEL_MODE)
+            self._client.subscribe(get_topic(TOPIC_APP_ICONS_RESPONSE, self.client_id))
+            for topic in self._KEYBOARD_TOPICS + self._LIST_CHANGE_TOPICS:
+                self._client.subscribe(topic)
 
             # If we have a saved token, we're already authenticated
             if self._access_token:
@@ -728,6 +769,10 @@ class VidaaTV:
             detail = reasons.get(rc, "unknown error")
             _LOGGER.error("Connection to %s:%s failed with code %s (%s)",
                           self.host, self.port, rc, detail)
+            # Once per connect, not once per login method tried.
+            hint = outdated_cert_hint(self._certs[0]) if first_rejection and self._certs else None
+            if hint:
+                _LOGGER.warning("%s", hint)
             # The TV rejected us; paho would otherwise keep reconnecting with
             # the same (already-rejected, and for dynamic auth already-stale)
             # credentials, logging the same error every couple of seconds.
@@ -759,6 +804,7 @@ class VidaaTV:
         # learned about its manners: a reboot or a firmware update may change
         # whether it answers.
         self._state = {}
+        self._keyboard_open, self._keyboard_text = None, ""
         self._state_unanswered = 0
         if rc == 0 or not was_connected:
             return
@@ -808,12 +854,28 @@ class VidaaTV:
         if msg.topic == TOPIC_HOTEL_MODE:
             try:
                 mode = json.loads(msg.payload.decode()).get("hotel_mode")
-            except (json.JSONDecodeError, AttributeError):
+            except (ValueError, AttributeError):
                 mode = None
             self._hotel_mode = mode
             _LOGGER.info("TV reported hotel mode: %s", mode)
             if self.on_hotel_mode_change:
                 self.on_hotel_mode_change(mode)
+            return
+
+        # Broadcasts too, so they return early for the same reason.
+        if msg.topic in self._KEYBOARD_TOPICS:
+            self._handle_keyboard(msg)
+            return
+        if msg.topic in self._LIST_CHANGE_TOPICS:
+            if msg.topic == TOPIC_APPS_CHANGE:
+                callback = self.on_apps_change
+            else:
+                # Ask for the list again the next time an input is selected.
+                self._source_ids = {}
+                self._source_ids_last_requested_at = None
+                callback = self.on_sources_change
+            if callback:
+                callback()
             return
 
         # The TV acknowledging vidaa_app_connect. This confirms the request was
@@ -823,7 +885,7 @@ class VidaaTV:
         if msg.topic.endswith("/ui_service/data/vidaa_app_connect"):
             try:
                 result = json.loads(msg.payload.decode()).get("connect_result")
-            except (json.JSONDecodeError, AttributeError):
+            except (ValueError, AttributeError):
                 result = None
             _LOGGER.debug("TV acknowledged vidaa_app_connect: %s", result)
             self._connect_ack_event.set()
@@ -850,7 +912,7 @@ class VidaaTV:
             elif "/volume" in msg.topic or "volumechange" in msg.topic:
                 _LOGGER.debug("Volume response on %s: %s", msg.topic, payload)
                 volume_type = payload.get("volume_type", 0)
-                if volume_type == 0:  # Main speaker volume
+                if volume_type in self._VOLUME_TYPES:
                     for field in ["volume_value", "volume", "value"]:
                         if field in payload:
                             try:
@@ -858,7 +920,7 @@ class VidaaTV:
                                 break
                             except (ValueError, TypeError):
                                 pass
-                elif volume_type == 2:  # Mute status (0=unmuted, 1=muted)
+                elif volume_type == self._VOLUME_TYPE_MUTE:  # 0=unmuted, 1=muted
                     mute_val = payload.get("volume_value", 0)
                     self._cached_muted = (mute_val == 1)
             # A state answer, whether broadcast to everyone or addressed to us
@@ -886,8 +948,35 @@ class VidaaTV:
                         self.on_auth_required()
                 if self.on_state_change:
                     self.on_state_change(payload)
-        except json.JSONDecodeError:
-            _LOGGER.debug("Ignoring malformed JSON on %s", msg.topic)
+        except ValueError:  # Bad JSON, or not UTF-8
+            _LOGGER.debug("Ignoring malformed payload on %s", msg.topic)
+
+    def _handle_keyboard(self, msg):
+        """Record whether the on-screen keyboard is open, and its text."""
+        # On connecting, the broker replays the last message it stored. That can
+        # be old: it said "open" with the TV on its home screen.
+        if getattr(msg, "retain", False):
+            return
+        raw = msg.payload.decode("utf-8", errors="replace")
+        if msg.topic == TOPIC_KEYBOARD:
+            # The app only tests whether the message contains a 1.
+            is_open = "1" in raw
+            text = self._keyboard_text if is_open else ""
+        else:
+            try:
+                payload = json.loads(raw)
+                status = payload.get("vkbstatus", payload.get("vkb_status"))
+                text = payload.get("inputdata", payload.get("input_data"))
+            except (ValueError, AttributeError):
+                _LOGGER.debug("Ignoring malformed payload on %s", msg.topic)
+                return
+            is_open = str(status) == "1"
+            text = str(text or "")
+        if (is_open, text) == (self._keyboard_open, self._keyboard_text):
+            return
+        self._keyboard_open, self._keyboard_text = is_open, text
+        if self.on_keyboard_change:
+            self.on_keyboard_change(is_open, text)
 
     def _handle_auth_response(self, payload: dict):
         """Handle authentication response from TV.
@@ -986,7 +1075,7 @@ class VidaaTV:
 
         Args:
             topic: MQTT topic
-            payload: Message payload (will be JSON encoded if dict)
+            payload: Message payload (JSON encoded if a dict or list)
 
         Returns:
             True if published successfully
@@ -995,7 +1084,7 @@ class VidaaTV:
             _LOGGER.warning("Not connected to TV")
             return False
 
-        if isinstance(payload, dict):
+        if isinstance(payload, (dict, list)):
             payload = json.dumps(payload)
 
         result = self._client.publish(topic, payload)
@@ -1003,6 +1092,10 @@ class VidaaTV:
 
     def _capture_response(self, topic, payload):
         # Called by the MQTT thread: never acquire the operation lock here.
+        # Mute changes share the volume topic, and TVs send one alongside the
+        # volume. It must not be taken as the answer to getvolume.
+        if isinstance(payload, dict) and payload.get("volume_type") == self._VOLUME_TYPE_MUTE:
+            return
         with self._response_lock:
             if topic in self._expected_response_topics and not self._response_event.is_set():
                 self._last_response = payload
@@ -1023,6 +1116,7 @@ class VidaaTV:
             TOPIC_GET_TV_INFO: (TOPIC_TV_INFO_RESPONSE,),
             TOPIC_GET_DEVICE_INFO: (TOPIC_DEVICE_INFO_RESPONSE,),
             TOPIC_GET_CAPABILITY: (TOPIC_CAPABILITY_RESPONSE,),
+            TOPIC_GET_APP_ICONS: (TOPIC_APP_ICONS_RESPONSE,),
         }
         responses = next((responses for request, responses in routes.items()
                           if get_topic(request, self.client_id) == topic), None)
@@ -1084,7 +1178,14 @@ class VidaaTV:
         # separate message; returning early raced with disconnect() and lost it).
         self._request_token()
         if self._access_token or self._token_event.wait(timeout):
-            return self._access_token is not None
+            if self._access_token is None:
+                return False
+            # The TV takes commands in the session that paired but sends nothing
+            # back: no replies, state or volume. A new one with the token works.
+            self._using_saved_creds = True
+            if not self.connect(timeout=timeout, try_fallback=False):
+                _LOGGER.warning("Paired, but could not reconnect with the new token")
+            return True
 
         if self._is_tokenless_auth():
             # Pre-dynamic firmware never issues a token: accepting the PIN IS
@@ -1103,11 +1204,21 @@ class VidaaTV:
     def _is_tokenless_auth(self) -> bool:
         """Whether the current auth method belongs to pre-token firmware.
 
-        Deliberately narrow: on newer firmware a missing token is a real
-        failure, and treating it as success would leave a client that cannot
-        reconnect.
+        Only STATIC. A LEGACY TV pairs like newer ones: it shows a PIN after
+        vidaa_app_connect and issues a token (seen on an 85U7H, protocol 3160).
+        A missing token there is a real failure, and treating it as success
+        would leave a client that cannot reconnect.
         """
-        return self._auth_method in (AuthMethod.STATIC, AuthMethod.LEGACY)
+        return self._auth_method == AuthMethod.STATIC
+
+    def _queries_show_pin(self) -> bool:
+        """Whether asking for state or volume opens a PIN dialog on the TV.
+
+        LEGACY firmware answers gettvstate and getvolume that way even when
+        paired, and never with data (seen on an 85U7H). Its broadcasts arrive
+        normally, so the last broadcast values are used instead.
+        """
+        return self._auth_method == AuthMethod.LEGACY
 
     def _request_token(self, refresh_token: str = ""):
         """Request access token (new or refreshed).
@@ -1273,10 +1384,24 @@ class VidaaTV:
         Returns:
             True if TV is on, False if off or unreachable
         """
+        return self.get_power(timeout) is True
+
+    def get_power(self, timeout: float = 3.0) -> Optional[bool]:
+        """Return True if the TV is on, False in standby, None if unknown.
+
+        Some firmware never answers gettvstate and only broadcasts changes, so
+        a fresh connection knows nothing. gettvinfo is answered there and says
+        the same thing: fake_sleep_state 0 is standby (as in fake_sleep_0).
+        """
         state = self.get_state(timeout=timeout)
-        if is_sleeping(state):
-            return False
-        return state is not None
+        if state:
+            return not is_sleeping(state)
+        if not self._connected:
+            return None
+        info = self.get_tv_info(timeout=timeout)
+        if isinstance(info, dict) and info.get("fake_sleep_state") is not None:
+            return str(info["fake_sleep_state"]) != "0"
+        return None
 
     def is_on(self) -> bool:
         """Check if TV is currently powered on.
@@ -1291,12 +1416,16 @@ class VidaaTV:
         """Send a remote key press.
 
         Args:
-            key: Key constant (e.g., KEY_POWER, KEY_UP)
+            key: Key code, or the name of a constant in pyvidaa.keys (e.g.,
+                "KEY_POWER", "KEY_VOLUME_UP"). An unknown code is still sent,
+                since models differ.
             check_state: If True, check TV is on before sending (except power key)
 
         Returns:
             True if sent successfully
         """
+        key = key_code(key)
+
         # Skip state check for power key
         if check_state and key != "KEY_POWER":
             if not self._is_tv_on():
@@ -1369,10 +1498,10 @@ class VidaaTV:
         Returns:
             True if command sent or TV already on; False if its state is unknown.
         """
-        state = self.get_state(timeout=3.0)
-        if is_sleeping(state):
+        is_on = self.get_power()
+        if is_on is False:
             return self.send_key("KEY_POWER")
-        elif state:
+        elif is_on:
             _LOGGER.debug("TV is already on.")
             return True
         else:
@@ -1393,10 +1522,10 @@ class VidaaTV:
             True if command sent or TV already off. False if the state could not
             be read, in which case nothing was sent.
         """
-        state = self.get_state(timeout=3.0)
-        if state and not is_sleeping(state):
+        is_on = self.get_power()
+        if is_on:
             return self.send_key("KEY_POWER")
-        elif state:
+        elif is_on is False:
             _LOGGER.debug("TV is already off.")
             return True
         else:
@@ -1472,12 +1601,13 @@ class VidaaTV:
         Returns:
             Volume level (0-100) or None if failed
         """
+        if self._queries_show_pin():
+            return self._cached_volume
         topic = get_topic(TOPIC_GET_VOLUME, self.client_id)
         response = self._request(topic, timeout=timeout)
         if response:
-            # Only use main speaker volume (volume_type 0)
             volume_type = response.get("volume_type", 0)
-            if volume_type == 0:
+            if volume_type in self._VOLUME_TYPES:
                 for field in ["volume_value", "volume", "value"]:
                     if field in response:
                         try:
@@ -1500,8 +1630,30 @@ class VidaaTV:
 
     @property
     def is_muted(self) -> bool:
-        """Get mute status from broadcasts."""
+        """Get mute status from broadcasts (False until the TV reports one)."""
+        return bool(self._cached_muted)
+
+    @property
+    def cached_muted(self) -> Optional[bool]:
+        """Mute status from broadcasts, or None until the TV reports one."""
         return self._cached_muted
+
+    def set_mute(self, muted: bool) -> bool:
+        """Mute or unmute, pressing the mute toggle only if it is needed.
+
+        The TV reports mute only when it changes. Until it has, it is assumed
+        to be unmuted.
+
+        Returns:
+            True if the TV is already in that state or the key was sent
+        """
+        if self.is_muted == muted:
+            return True
+        if not self.mute():
+            return False
+        # Not every TV confirms with a broadcast; one that does overrides this.
+        self._cached_muted = muted
+        return True
 
     def set_volume(self, level: int, check_state: bool = False) -> bool:
         """Set volume level.
@@ -1514,7 +1666,7 @@ class VidaaTV:
             True if sent successfully
         """
         if check_state and not self._is_tv_on():
-            print("TV is off. Command not sent.")
+            _LOGGER.debug("TV is off. Command not sent.")
             return False
 
         level = max(0, min(100, level))
@@ -1555,7 +1707,7 @@ class VidaaTV:
             True if sent successfully
         """
         if check_state and not self._is_tv_on():
-            print("TV is off. Command not sent.")
+            _LOGGER.debug("TV is off. Command not sent.")
             return False
 
         source_name = source.strip().lower()
@@ -1607,6 +1759,8 @@ class VidaaTV:
         """
         if not self._connected:
             return None
+        if self._queries_show_pin():
+            return self._state or None
         self._state_event.clear()
 
         # Send request to trigger state broadcast
@@ -1684,6 +1838,35 @@ class VidaaTV:
             return None
         return apps
 
+    def get_app_icons(self, apps: list, timeout: float = 5.0) -> Optional[list]:
+        """Ask for the icons of apps from get_apps().
+
+        Args:
+            apps: Entries from get_apps()
+            timeout: Timeout for all of them together
+
+        Returns:
+            List of app dicts with "url" and "icon", or None if not answered. It
+            stops at the first app the TV does not answer for.
+        """
+        topic = get_topic(TOPIC_GET_APP_ICONS, self.client_id)
+        deadline = time.monotonic() + timeout
+        icons = []
+        # The TV answers with one message per app, so ask for one at a time.
+        for app in apps:
+            reply = self._request(topic, [app], timeout=max(0, deadline - time.monotonic()))
+            if not isinstance(reply, list):
+                break
+            icons.extend(reply)
+        return icons or None
+
+    def stop_casting(self) -> bool:
+        """Stop media being cast to the TV. Experimental.
+
+        Taken from the Vidaa app and not yet confirmed on a TV.
+        """
+        return self._publish(get_topic(TOPIC_STOP_CASTING, self.client_id), "")
+
     @_serialized
     def launch_app(self, app_name: str, check_state: bool = False) -> bool:
         """Launch an app.
@@ -1697,7 +1880,7 @@ class VidaaTV:
             True if sent successfully
         """
         if check_state and not self._is_tv_on():
-            print("TV is off. Command not sent.")
+            _LOGGER.debug("TV is off. Command not sent.")
             return False
 
         # If passed a dict, use it directly
@@ -1748,6 +1931,28 @@ class VidaaTV:
     def is_connected(self) -> bool:
         """Check if connected to TV."""
         return self._connected
+
+    @property
+    def keyboard_open(self) -> Optional[bool]:
+        """Whether the on-screen keyboard is open, or None if never reported.
+
+        send_text() needs it open.
+        """
+        return self._keyboard_open
+
+    @property
+    def keyboard_text(self) -> str:
+        """The text the TV last reported in the focused field."""
+        return self._keyboard_text
+
+    @property
+    def login_rejected(self) -> bool:
+        """Whether the last connect() reached the TV but was refused (code 4 or 5).
+
+        False after a failure means the TV is off or unreachable, where trying
+        again later helps. True means the pairing or the login method is wrong.
+        """
+        return self._login_rejected
 
     @property
     def state(self) -> dict:

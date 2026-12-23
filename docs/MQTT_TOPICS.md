@@ -55,8 +55,13 @@ mosquitto_pub -h localhost -t "hisense2mqtt/10_0_0_194/set/volume" -m "0"
 
 | Payload | Action |
 |---------|--------|
-| `ON` | Toggle mute (mutes if unmuted) |
-| `OFF` | Toggle mute (unmutes if muted) |
+| `ON` | Mute |
+| `OFF` | Unmute |
+| `TOGGLE` | Switch between the two |
+
+The TV only has a mute toggle, and reports mute only when it changes. If the TV
+was muted before the bridge started, the first command can be the wrong way
+round.
 
 **Example:**
 ```bash
@@ -100,8 +105,7 @@ Accepts key names with or without `KEY_` prefix (case-insensitive).
 | `KEY_LEFT` | `left` |
 | `KEY_RIGHT` | `right` |
 | `KEY_OK` | `ok`, `enter` |
-| `KEY_BACK` | `back` |
-| `KEY_RETURNS` | `returns` |
+| `KEY_RETURNS` | `back`, `KEY_BACK`, `returns` |
 | `KEY_HOME` | `home` |
 | `KEY_MENU` | `menu` |
 | `KEY_EXIT` | `exit` |
@@ -115,7 +119,7 @@ Accepts key names with or without `KEY_` prefix (case-insensitive).
 | `KEY_PAUSE` | `pause` |
 | `KEY_STOP` | `stop` |
 | `KEY_FORWARDS` | `forwards`, `ff` |
-| `KEY_BACK` | `rewind`, `rw` |
+| `KEY_BACKS` | `rewind`, `rw` |
 | `KEY_RED` | `red` |
 | `KEY_GREEN` | `green` |
 | `KEY_YELLOW` | `yellow` |
@@ -198,8 +202,8 @@ mosquitto_pub -h localhost -t "hisense2mqtt/10_0_0_194/set/app" -m "youtube"
 
 | Value | Meaning |
 |-------|---------|
-| `online` | Bridge connected to TV |
-| `offline` | Bridge disconnected from TV |
+| `online` | Bridge is running. The TV may be off |
+| `offline` | Bridge is stopped, or the TV refuses its login |
 
 ## Home Assistant Discovery Topics
 
@@ -213,9 +217,9 @@ Default prefix is `homeassistant`.
 
 ### Examples
 
-Media Player:
+Power Switch:
 ```
-homeassistant/media_player/hisense_10_0_0_194/config
+homeassistant/switch/hisense_10_0_0_194_power/config
 ```
 
 Navigation Button:

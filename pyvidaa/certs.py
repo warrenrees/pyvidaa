@@ -15,6 +15,7 @@ Resolution precedence (first existing pair wins):
 from __future__ import annotations
 
 import os
+import ssl
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -38,6 +39,10 @@ def bundled_ca_path() -> Optional[str]:
     """Return the path to the bundled RemoteCA cert, or None if unavailable."""
     return str(BUNDLED_CA) if BUNDLED_CA.is_file() else None
 
+# The certificate in current versions of the Vidaa app. Older copies shared
+# online are named remoteclientmobile.
+CURRENT_CERT_NAME = "VidaaAppAndroidV01"
+
 MISSING_CERT_HELP = (
     "Vidaa client certificate not found. pyvidaa does not ship the certificate; "
     f"place '{DEFAULT_CERT_FILENAME}' and '{DEFAULT_KEY_FILENAME}' in "
@@ -55,6 +60,31 @@ def cert_search_dirs() -> List[Path]:
     dirs.append(USER_CERT_DIR)
     dirs.append(_DEV_CERT_DIR)
     return dirs
+
+
+def client_cert_name(certfile: str) -> Optional[str]:
+    """Return the certificate's common name, or None if it cannot be read.
+
+    For messages only: the standard library has no public way to parse a file.
+    """
+    try:
+        subject = ssl._ssl._test_decode_cert(certfile)["subject"]  # type: ignore[attr-defined]
+    except Exception:
+        return None
+    return next((value for rdn in subject for key, value in rdn if key == "commonName"), None)
+
+
+def outdated_cert_hint(certfile: str) -> Optional[str]:
+    """Return advice if the certificate is not the current app's, else None."""
+    name = client_cert_name(certfile)
+    if not name or name == CURRENT_CERT_NAME:
+        return None
+    return (
+        f"Your client certificate is '{name}'. The current Vidaa app uses "
+        f"'{CURRENT_CERT_NAME}', and some TVs refuse older ones, often saying "
+        "that the app is no longer compatible. Try the certificate and key from "
+        "the current app."
+    )
 
 
 def resolve_client_certs(

@@ -1,10 +1,14 @@
 """Configuration management for hisense2mqtt."""
 
+import copy
+import logging
 import os
 from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG = {
     "mqtt": {
@@ -22,6 +26,7 @@ DEFAULT_CONFIG = {
         "uuid": None,  # Required - paired UUID
         "name": "Hisense TV",
         "brand": "his",
+        "auth_mode": None,  # auto, dynamic or static
     },
     "options": {
         "poll_interval": 30,
@@ -64,6 +69,22 @@ def _resolve_uuid(entry: dict, host: Optional[str], port: int) -> Optional[str]:
     return None
 
 
+def needs_uuid(tv: dict) -> bool:
+    """Return whether a TV section lacks a UUID it cannot work without.
+
+    Static logins do not use one: the TV remembers the client instead.
+    """
+    if tv.get("uuid") or tv.get("auth_mode") == "static":
+        return False
+    try:
+        from pyvidaa.config import get_storage
+
+        saved = get_storage().get_token(host=tv.get("host"), port=tv.get("port", 36669))
+    except Exception:
+        saved = None
+    return (saved or {}).get("auth_method") != "static"
+
+
 def _scoped_tv(entry: dict, key: Optional[str] = None) -> dict:
     """Build a singular `tv:` section from a multi-TV entry (or singular dict)."""
     host = entry.get("host") or key
@@ -72,11 +93,14 @@ def _scoped_tv(entry: dict, key: Optional[str] = None) -> dict:
         "host": host,
         "port": port,
         "mac": entry.get("mac"),
+        "mac_wifi": entry.get("mac_wifi"),
+        "mac_ethernet": entry.get("mac_ethernet"),
         "uuid": _resolve_uuid(entry, host, port),
         "name": entry.get("name") or entry.get("alias") or "Hisense TV",
         # Leave unset (None) when not explicitly configured so the bridge can
         # auto-discover the brand from the TV's UPnP descriptor.
         "brand": entry.get("brand"),
+        "auth_mode": entry.get("auth_mode"),
     }
 
 
@@ -97,6 +121,12 @@ def expand_tv_configs(config: dict) -> list[dict]:
     tvs = config.get("tvs")
     scoped: list[dict] = []
     if isinstance(tvs, dict) and tvs:
+        env = config.get("_tv_env") or {}
+        if env and len(tvs) == 1:
+            key, entry = next(iter(tvs.items()))
+            tvs = {key: {**(entry or {}), **env}}
+        elif env:
+            logger.warning("Ignoring TV_* environment variables: 'tvs:' lists several TVs")
         for key, entry in tvs.items():
             if isinstance(entry, dict):
                 scoped.append({**base, "tv": _scoped_tv(entry, key)})
@@ -127,7 +157,7 @@ def load_config(config_path: Optional[str] = None) -> dict:
         Path("/etc/hisense2mqtt/config.yaml"),
     ])
 
-    config = DEFAULT_CONFIG.copy()
+    config = copy.deepcopy(DEFAULT_CONFIG)
 
     for path in search_paths:
         if path.exists():
@@ -161,6 +191,8 @@ def load_config(config_path: Optional[str] = None) -> dict:
             elif key == "poll_interval":
                 value = int(value)
             config[section][key] = value
+            if section == "tv":
+                config.setdefault("_tv_env", {})[key] = value
 
     return config
 
@@ -172,7 +204,7 @@ def validate_config(config: dict) -> list[str]:
     if not config.get("tv", {}).get("host"):
         errors.append("tv.host is required")
 
-    if not config.get("tv", {}).get("uuid"):
+    if needs_uuid(config.get("tv", {})):
         errors.append("tv.uuid is required (use UUID paired via Vidaa app)")
 
     if not config.get("mqtt", {}).get("host"):

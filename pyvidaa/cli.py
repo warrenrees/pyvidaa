@@ -9,7 +9,11 @@ import threading
 import time
 from typing import Optional
 
-from .certs import MISSING_CERT_HELP, resolve_client_certs
+from .certs import (
+    MISSING_CERT_HELP,
+    outdated_cert_hint,
+    resolve_client_certs,
+)
 from .client import AppListTimeoutError, AppNotFoundError, VidaaTV
 from .discovery import discover_all, discover_ssdp, discover_udp, probe_ip
 from .protocol import auth_mode_kwargs
@@ -27,7 +31,7 @@ from .config import (
     AUTH_MODE_AUTO,
     DEFAULT_PORT,
 )
-from .keys import KEY_NAME_MAP, ALL_KEYS
+from .keys import ALL_KEYS, get_key
 from .wol import wake_tv, get_mac_from_ip
 
 
@@ -157,6 +161,14 @@ def create_tv_client(
     )
 
 
+def _connect_error(tv) -> str:
+    """Explain a failed connection."""
+    if tv.login_rejected:
+        return ("The TV refused the login. Run 'tv auth pair' again. If that is refused "
+                "too, check that the TV's clock is correct, or try --auth-mode static.")
+    return "Failed to connect to TV. It may be off or unreachable."
+
+
 def cmd_power(args):
     """Toggle TV power."""
     tv = create_tv_client(getattr(args, 'tv', None), args.ip, getattr(args, 'auth_mode', None))
@@ -166,31 +178,37 @@ def cmd_power(args):
         tv.disconnect()
         print("Power command sent")
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
 
 def cmd_volume(args):
     """Control volume."""
+    amount = args.amount
+    if args.action == "set" and (amount is None or not 0 <= amount <= 100):
+        print("Give a volume from 0 to 100, for example: tv volume set 20", file=sys.stderr)
+        return 1
+    if amount is None:
+        amount = 1
     tv = create_tv_client(getattr(args, 'tv', None), args.ip, getattr(args, 'auth_mode', None))
     if tv.connect(timeout=5):
         if args.action == "up":
-            for _ in range(args.amount):
+            for _ in range(amount):
                 tv.volume_up()
                 time.sleep(0.1)
-            print(f"Volume up x{args.amount}")
+            print(f"Volume up x{amount}")
         elif args.action == "down":
-            for _ in range(args.amount):
+            for _ in range(amount):
                 tv.volume_down()
                 time.sleep(0.1)
-            print(f"Volume down x{args.amount}")
+            print(f"Volume down x{amount}")
         elif args.action == "mute":
             tv.mute()
             print("Mute toggled")
         elif args.action == "set":
-            tv.set_volume(args.amount)
-            print(f"Volume set to {args.amount}")
+            tv.set_volume(amount)
+            print(f"Volume set to {amount}")
         elif args.action == "get":
             vol = tv.get_volume()
             if vol is not None:
@@ -200,16 +218,14 @@ def cmd_volume(args):
         time.sleep(0.3)
         tv.disconnect()
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
 
 def cmd_key(args):
     """Send a key press."""
-    key = args.key.upper()
-    if not key.startswith("KEY_"):
-        key = f"KEY_{key}"
+    key = get_key(args.key)
 
     if key not in ALL_KEYS:
         # Try to find closest match
@@ -227,7 +243,7 @@ def cmd_key(args):
         tv.disconnect()
         print(f"Sent: {key}")
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
@@ -240,9 +256,9 @@ def cmd_keys(args):
     categories = {
         "Power": ["KEY_POWER"],
         "Navigation": ["KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_OK", "KEY_ENTER"],
-        "Menu": ["KEY_MENU", "KEY_HOME", "KEY_BACK", "KEY_RETURNS", "KEY_EXIT"],
+        "Menu": ["KEY_MENU", "KEY_HOME", "KEY_RETURNS", "KEY_EXIT"],
         "Volume": ["KEY_VOLUMEUP", "KEY_VOLUMEDOWN", "KEY_MUTE"],
-        "Playback": ["KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_FAST_FORWARD", "KEY_REWIND"],
+        "Playback": ["KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_FORWARDS", "KEY_BACKS"],
         "Numbers": ["KEY_0", "KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5", "KEY_6", "KEY_7", "KEY_8", "KEY_9"],
         "Channels": ["KEY_CHANNELUP", "KEY_CHANNELDOWN"],
         "Colors": ["KEY_RED", "KEY_GREEN", "KEY_YELLOW", "KEY_BLUE"],
@@ -253,7 +269,8 @@ def cmd_keys(args):
         if available:
             print(f"  {cat}:")
             for k in available:
-                short = k.replace("KEY_", "").lower()
+                short = {"KEY_RETURNS": "back", "KEY_BACKS": "rewind"}.get(
+                    k, k.replace("KEY_", "").lower())
                 print(f"    {short:20} ({k})")
 
     # Show other keys
@@ -292,7 +309,7 @@ def cmd_nav(args):
         tv.disconnect()
         print(f"Navigation: {action}")
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
@@ -321,7 +338,7 @@ def cmd_app(args):
         time.sleep(0.5)
         tv.disconnect()
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
@@ -346,7 +363,7 @@ def cmd_source(args):
         time.sleep(0.5)
         tv.disconnect()
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
@@ -354,33 +371,24 @@ def cmd_source(args):
 def cmd_config(args):
     """View or set configuration."""
     if args.action == "show":
-        config = load_config()
         tvs = list_tvs()
-        default_tv_id = config.get("default_tv")
-
         if not tvs:
             print("No TVs configured. Use 'tv config add <ip>' to add a TV.")
             return 0
 
         print("Configured TVs:")
-        for tv_id in tvs:
-            tv_config = get_tv_config(tv_id)
-            if not tv_config:
-                continue
-
-            is_default = " (default)" if tv_id == default_tv_id else ""
-            alias = tv_config.get("alias", "")
+        for tv_config in tvs:
+            is_default = " (default)" if tv_config["is_default"] else ""
+            alias = tv_config.get("alias")
             alias_str = f" [{alias}]" if alias else ""
-            name = tv_config.get("name", "")
+            name = tv_config.get("name")
             name_str = f" - {name}" if name else ""
 
-            print(f"\n  {tv_id}{alias_str}{is_default}{name_str}")
-            print(f"    Host:  {tv_config.get('host', '(not set)')}")
+            print(f"\n  {tv_config['device_id']}{alias_str}{is_default}{name_str}")
+            print(f"    Host:  {tv_config.get('host') or '(not set)'}")
             print(f"    Port:  {tv_config.get('port', DEFAULT_PORT)}")
-
-            device_id = tv_config.get("device_id")
-            if device_id:
-                print(f"    Device ID: {device_id}")
+            if tv_config.get("mac"):
+                print(f"    MAC:   {tv_config['mac']}")
 
     elif args.action == "list":
         tvs = list_tvs()
@@ -388,11 +396,10 @@ def cmd_config(args):
             print("No TVs configured.")
             return 0
         print("Configured TVs:")
-        for tv_id in tvs:
-            tv_config = get_tv_config(tv_id)
-            alias = tv_config.get("alias", "") if tv_config else ""
+        for tv_config in tvs:
+            alias = tv_config.get("alias")
             alias_str = f" ({alias})" if alias else ""
-            print(f"  {tv_id}{alias_str}")
+            print(f"  {tv_config['device_id']}{alias_str}")
 
     elif args.action == "add":
         if not args.value:
@@ -411,6 +418,11 @@ def cmd_config(args):
         if device:
             if device.mac:
                 extra["mac"] = device.mac
+            # Wake-on-LAN must reach whichever interface the TV is using.
+            if device.mac_wifi:
+                extra["mac_wifi"] = device.mac_wifi
+            if device.mac_ethernet:
+                extra["mac_ethernet"] = device.mac_ethernet
             if device.name:
                 extra["name"] = device.name
             if device.brand:
@@ -424,7 +436,10 @@ def cmd_config(args):
         if getattr(args, "auth_mode", None):
             extra["auth_mode"] = args.auth_mode
 
-        add_tv(ip, ip, alias=alias, **extra)  # Use IP as device_id until paired
+        # Use IP as device_id until paired
+        if not add_tv(ip, ip, alias=alias, **extra):
+            print("Could not save the configuration.", file=sys.stderr)
+            return 1
         print(f"Added TV at {ip}")
         if device and device.name:
             print(f"  Name:  {device.name}")
@@ -439,7 +454,7 @@ def cmd_config(args):
 
         # Make this the default if it's the only TV, and say so explicitly.
         config = load_config()
-        if config.get("default_tv") == ip:
+        if config.get("default_tv") in (ip, alias):
             print(f"  Default TV is now: {ip}")
         else:
             print(f"  Default TV remains: {config.get('default_tv')}")
@@ -450,18 +465,31 @@ def cmd_config(args):
         if not args.value:
             print("Please provide TV ID or alias: tv config set-default living_room", file=sys.stderr)
             return 1
-        set_default_tv(args.value)
+        if not set_default_tv(args.value):
+            if resolve_tv_id(args.value) is None:
+                print(f"TV '{args.value}' not found. Use 'tv config list' to see "
+                      "available TVs.", file=sys.stderr)
+            else:
+                print("Could not save the configuration.", file=sys.stderr)
+            return 1
         print(f"Default TV set to: {args.value}")
 
     elif args.action == "set-alias":
-        tv_id = getattr(args, 'tv', None)
-        if not tv_id:
+        if not getattr(args, 'tv', None):
             print("Please specify TV with --tv: tv --tv 192.168.1.50 config set-alias bedroom", file=sys.stderr)
             return 1
         if not args.value:
             print("Please provide alias: tv config set-alias bedroom", file=sys.stderr)
             return 1
-        update_tv_config(tv_id, {"alias": args.value})
+        tv_config = _config_for(args)
+        was_default = tv_config["is_default"]
+        saved = update_tv_config(tv_config["device_id"], {"alias": args.value})
+        # The default may be stored as the alias that was just replaced.
+        if saved and was_default:
+            saved = set_default_tv(args.value)
+        if not saved:
+            print("Could not save the configuration.", file=sys.stderr)
+            return 1
         print(f"Alias set to: {args.value}")
 
     return 0
@@ -485,7 +513,7 @@ def cmd_status(args):
             print("Could not get state (TV may be off)")
         tv.disconnect()
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
     return 0
 
@@ -540,28 +568,44 @@ def cmd_discover(args):
     return 0
 
 
-def cmd_wake(args):
-    """Wake TV using Wake-on-LAN."""
-    tv_id = getattr(args, 'tv', None)
-    tv_config = get_tv_config(tv_id) if tv_id else get_default_tv()
+def _config_for(args) -> Optional[dict]:
+    """Return the configuration of the TV a command is for, if there is one.
 
-    # Get MAC from command line or config
-    mac = getattr(args, 'mac', None)
-    host = getattr(args, 'ip', None)
+    With --ip that is the TV at that address, never the default TV.
+    """
+    if getattr(args, "ip", None):
+        return next((tv for tv in list_tvs() if tv.get("host") == args.ip), None)
 
-    if not mac and tv_config:
-        mac = tv_config.get("device_id") or tv_config.get("mac")
-        host = host or tv_config.get("host")
+    tvs = {tv["device_id"]: tv for tv in list_tvs()}
+    tv_id = getattr(args, "tv", None)
+    if tv_id:
+        device_id = resolve_tv_id(tv_id)
+        if device_id is None:
+            raise ValueError(f"TV '{tv_id}' not found. Use 'tv config list' to see available TVs.")
+        return tvs[device_id]
+    # The default, or the first TV if no default is set
+    return next((tv for tv in tvs.values() if tv["is_default"]), next(iter(tvs.values()), None))
 
-    if not mac:
-        print("No MAC address specified.", file=sys.stderr)
-        print("Use: tv wake --mac AA:BB:CC:DD:EE:FF", file=sys.stderr)
-        print("Or configure a TV first: tv config add <ip>", file=sys.stderr)
-        return 1
 
-    # Format MAC if it's a device_id (no colons)
-    if ":" not in mac and len(mac) == 12:
-        mac = ":".join(mac[i:i+2] for i in range(0, 12, 2))
+def _wake(args) -> Optional[bool]:
+    """Send Wake-on-LAN. Returns None if no MAC address is known."""
+    tv_config = _config_for(args) or {}
+    host = getattr(args, "ip", None) or tv_config.get("host")
+
+    if getattr(args, "mac", None):
+        macs = [args.mac]
+    else:
+        # device_id is often just the IP address, so check each one.
+        macs = [tv_config.get(key)
+                for key in ("mac", "mac_wifi", "mac_ethernet", "device_id")]
+        macs = [mac for mac in macs if _looks_like_mac(mac)]
+        if not macs and host:
+            mac = _resolve_mac_for_ip(host) or get_mac_from_ip(host)
+            macs = [mac] if mac else []
+    # The same address may be written with and without colons.
+    macs = list({mac.upper().replace("-", "").replace(":", ""): mac for mac in macs}.values())
+    if not macs:
+        return None
 
     # Get subnet from IP for directed broadcast
     subnet = None
@@ -569,42 +613,35 @@ def cmd_wake(args):
         ip_parts = host.rsplit(".", 1)
         subnet = ip_parts[0] if len(ip_parts) == 2 else None
 
-    print(f"Sending Wake-on-LAN to {mac}...")
-    if wake_tv(mac, subnet):
-        print("Magic packet sent!")
-        print("TV should wake up in a few seconds...")
-        return 0
-    else:
+    print(f"Sending Wake-on-LAN to {', '.join(macs)}...")
+    return wake_tv(macs, subnet)
+
+
+def cmd_wake(args):
+    """Wake TV using Wake-on-LAN."""
+    sent = _wake(args)
+    if sent is None:
+        print("No MAC address known for this TV.", file=sys.stderr)
+        print("Use: tv wake --mac AA:BB:CC:DD:EE:FF", file=sys.stderr)
+        print("Or configure the TV while it is on: tv config add <ip>", file=sys.stderr)
+        return 1
+    if not sent:
         print("Failed to send wake packet", file=sys.stderr)
         return 1
+    print("Magic packet sent!")
+    print("TV should wake up in a few seconds...")
+    return 0
 
 
 def cmd_on(args):
     """Turn TV on (wake + smart power on)."""
-    tv_id = getattr(args, 'tv', None)
-    tv_config = get_tv_config(tv_id) if tv_id else get_default_tv()
-
     # First try to wake via WoL
-    if tv_config:
-        mac = tv_config.get("device_id") or tv_config.get("mac")
-        host = tv_config.get("host")
-        if mac:
-            # Format MAC if it's a device_id
-            if ":" not in mac and len(mac) == 12:
-                mac = ":".join(mac[i:i+2] for i in range(0, 12, 2))
-
-            subnet = None
-            if host:
-                ip_parts = host.rsplit(".", 1)
-                subnet = ip_parts[0] if len(ip_parts) == 2 else None
-
-            print(f"Sending Wake-on-LAN to {mac}...")
-            wake_tv(mac, subnet)
-            print("Waiting for TV to boot...")
-            time.sleep(5)
+    if _wake(args):
+        print("Waiting for TV to boot...")
+        time.sleep(5)
 
     # Try to connect and use smart power on
-    tv = create_tv_client(tv_id, args.ip, getattr(args, 'auth_mode', None))
+    tv = create_tv_client(getattr(args, 'tv', None), args.ip, getattr(args, 'auth_mode', None))
     for attempt in range(6):
         if tv.connect(timeout=3):
             # Use smart power_on which checks state first
@@ -630,10 +667,14 @@ def cmd_off(args):
     if tv.connect(timeout=5):
         if tv.power_off():
             print("Power off command sent.")
+            tv.disconnect()
+            return 0
         tv.disconnect()
-        return 0
+        print("Connected, but could not confirm whether the TV is on. "
+              "KEY_POWER is a toggle, so it was not sent.", file=sys.stderr)
+        return 1
     else:
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
 
 
@@ -666,6 +707,28 @@ def _sniff_topics(client_id: str) -> list:
     ]
 
 
+def _subscribe_wildcard(client) -> bool:
+    """Ask for every topic, and return whether the TV allows it.
+
+    Some TVs do and some may not; the grant comes back in the SUBACK.
+    """
+    answered = threading.Event()
+    granted = {}
+
+    def on_subscribe(client, userdata, mid, granted_qos):
+        granted[mid] = granted_qos
+        answered.set()
+
+    client.on_subscribe = on_subscribe
+    result, mid = client.subscribe("/remoteapp/#")
+    deadline = time.monotonic() + 5
+    while mid not in granted and time.monotonic() < deadline:
+        answered.wait(0.1)
+        answered.clear()
+    codes = granted.get(mid) or []
+    return bool(codes) and all(int(code) != 0x80 for code in codes)
+
+
 def cmd_sniff(args):
     """Capture everything the TV publishes, to find out what it really sends.
 
@@ -674,7 +737,6 @@ def cmd_sniff(args):
     carries the auth token, and which announces the PIN. Builds on
     create_tv_client so static-auth TVs and saved pairings work unchanged.
     """
-    import threading
     from datetime import datetime
 
     seconds = getattr(args, "seconds", 60)
@@ -686,8 +748,6 @@ def cmd_sniff(args):
 
     lock = threading.Lock()
     lines = []
-    subscribed = threading.Event()
-    granted = {}
 
     def record(text):
         with lock:
@@ -705,16 +765,11 @@ def cmd_sniff(args):
         flag = " [RETAINED]" if msg.retain else ""
         record(f"{stamp}  {msg.topic}{flag}\n            {payload or '<empty>'}")
 
-    def on_subscribe(client, userdata, mid, granted_qos):
-        granted[mid] = granted_qos
-        subscribed.set()
-
     if not tv.connect(timeout=10):
-        print("Failed to connect to TV", file=sys.stderr)
+        print(_connect_error(tv), file=sys.stderr)
         return 1
 
     client = tv._client
-    client.on_subscribe = on_subscribe
     # A filter callback takes precedence over the client's own on_message, so
     # this captures everything without the library also reacting to it.
     client.message_callback_add("#", on_message)
@@ -722,15 +777,8 @@ def cmd_sniff(args):
     # The protocol notes say wildcards are denied; the Mosquitto bridge setups
     # that work against these TVs use exactly "/remoteapp/#". Settle it here
     # rather than trusting either.
-    subscribed.clear()
-    result, mid = client.subscribe("/remoteapp/#")
-    wildcard_ok = False
-    if subscribed.wait(5):
-        codes = granted.get(mid) or []
-        wildcard_ok = bool(codes) and all(int(c) != 0x80 for c in codes)
-
-    if wildcard_ok:
-        record(f"# Wildcard /remoteapp/# ACCEPTED (granted qos {granted.get(mid)})")
+    if _subscribe_wildcard(client):
+        record("# Wildcard /remoteapp/# ACCEPTED")
     else:
         record("# Wildcard /remoteapp/# REFUSED; falling back to known topics")
         for topic in _sniff_topics(tv.client_id):
@@ -768,135 +816,62 @@ def cmd_sniff(args):
 
 def cmd_monitor(args):
     """Monitor MQTT messages from TV."""
-    import signal
-    import ssl
     from datetime import datetime
-    import paho.mqtt.client as mqtt
 
-    tv_id = getattr(args, 'tv', None)
-    tv_config = get_tv_config(tv_id) if tv_id else get_default_tv()
-    storage = get_storage()
-
-    if args.ip:
-        host = args.ip
-        port = DEFAULT_PORT
-    elif tv_config:
-        host = tv_config.get("host")
-        port = tv_config.get("port", DEFAULT_PORT)
-    else:
-        print("No TV configured. Use 'tv config add <ip>' first.", file=sys.stderr)
-        return 1
-
-    # Try to get token by device_id first, then by host:port
-    device_id = tv_config.get("device_id") if tv_config else None
-    token_data = storage.get_token(device_id) if device_id else None
-    if not token_data:
-        token_data = storage.get_token(host=host, port=port)
-    if not token_data:
-        print("No stored credentials. Run './tv auth pair' first.")
-        return 1
-
-    client_id = token_data["client_id"]
-    username = token_data["mqtt_username"]
-    password = token_data["access_token"]
-
-    # TV broker doesn't support wildcard (#) subscriptions
-    # Subscribe to specific known response topics
-    topics = [
-        # Broadcast topics (all clients receive these)
-        "/remoteapp/mobile/broadcast/ui_service/state",
-        "/remoteapp/mobile/broadcast/platform_service/actions/volumechange",
-        "/remoteapp/mobile/broadcast/ui_service/data/hotelmodechange",
-        # Client-specific response topics
-        f"/remoteapp/mobile/{client_id}/ui_service/data/sourcelist",
-        f"/remoteapp/mobile/{client_id}/ui_service/data/applist",
-        f"/remoteapp/mobile/{client_id}/platform_service/data/tokenissuance",
-    ]
-
-    def on_connect(client, userdata, flags, rc):
-        if rc == 0:
-            print(f"Connected to {host}:{port}")
-            print("Subscribing to topics:")
-            for topic in topics:
-                result, mid = client.subscribe(topic)
-                print(f"  {topic}")
-            print("\nMonitoring MQTT messages... (Ctrl+C to stop)\n")
-        else:
-            print(f"Connection failed: {rc}")
-
-    def on_subscribe(client, userdata, mid, granted_qos):
-        pass  # Subscription confirmed silently
+    tv = create_tv_client(
+        getattr(args, "tv", None), args.ip, getattr(args, "auth_mode", None)
+    )
 
     def on_message(client, userdata, msg):
-        try:
-            timestamp = datetime.now().strftime("%H:%M:%S")
-            topic_short = msg.topic.split("/")[-1]
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        payload = msg.payload.decode("utf-8", errors="replace")
+        if len(payload) > 100:
+            payload = payload[:100] + "..."
+        print(f"{timestamp} [{msg.topic.split('/')[-1]}] {payload}", flush=True)
 
-            try:
-                payload = json.loads(msg.payload.decode())
-                payload_str = json.dumps(payload)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                payload_str = msg.payload.decode()[:200]
+    print(f"Connecting to TV at {tv.host}...")
+    if not tv.connect(timeout=10):
+        print(_connect_error(tv), file=sys.stderr)
+        return 1
 
-            # Truncate long payloads
-            if len(payload_str) > 100:
-                payload_str = payload_str[:100] + "..."
+    tv._client.message_callback_add("#", on_message)
+    if not _subscribe_wildcard(tv._client):
+        for topic in _sniff_topics(tv.client_id):
+            tv._client.subscribe(topic)
 
-            print(f"{timestamp} [{topic_short}] {payload_str}")
-        except Exception as e:
-            print(f"Error processing message: {e}")
-
-    client = mqtt.Client(client_id=client_id, protocol=mqtt.MQTTv311)
-    client.username_pw_set(username, password)
-    client.on_connect = on_connect
-    client.on_subscribe = on_subscribe
-    client.on_message = on_message
-
-    ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ssl_ctx.check_hostname = False
-    ssl_ctx.verify_mode = ssl.CERT_NONE
-    certs = resolve_client_certs()
-    if not certs:
-        print(f"Error: {MISSING_CERT_HELP}")
-        return
-    ssl_ctx.load_cert_chain(certs[0], certs[1])
-    client.tls_set_context(ssl_ctx)
-
-    print(f"Connecting to TV at {host}...")
+    print("\nMonitoring MQTT messages... (Ctrl+C to stop)\n")
     try:
-        client.connect(host, port, 60)
-        client.loop_forever()
+        while True:
+            time.sleep(1)
     except KeyboardInterrupt:
         print("\nStopping monitor...")
     finally:
-        client.disconnect()
+        tv.disconnect()
 
     return 0
 
 
 def cmd_auth(args):
     """View or manage authentication."""
-    tv_id = getattr(args, 'tv', None)
-    tv_config = get_tv_config(tv_id) if tv_id else get_default_tv()
+    tv_config = _config_for(args)
     storage = get_storage()
 
-    if args.ip:
-        host = args.ip
-        port = DEFAULT_PORT
-    elif tv_config:
-        host = tv_config.get("host")
-        port = tv_config.get("port", DEFAULT_PORT)
-    else:
+    host = args.ip or (tv_config or {}).get("host")
+    if not host:
         print("No TV configured. Use 'tv config add <ip>' first.", file=sys.stderr)
         return 1
-
-    # Try to get token by device_id first, then by host:port
-    device_id = tv_config.get("device_id") if tv_config else None
+    port = (tv_config or {}).get("port", DEFAULT_PORT)
+    device_id = (tv_config or {}).get("device_id")
+    tv_id = getattr(args, 'tv', None)
 
     if args.action == "status":
         status = storage.get_token_status(device_id) if device_id else None
         if not status or not status.get("has_token"):
             status = storage.get_token_status(host=host, port=port)
+
+        if status.get("tokenless"):
+            print("Paired. This TV remembers the client and uses no tokens.")
+            return 0
 
         if not status["has_token"]:
             print("No stored credentials. Run 'tv auth pair' to authenticate.")
@@ -950,22 +925,26 @@ def cmd_auth(args):
                 return 1
         else:
             print(f"Failed to connect to {host}:{port}", file=sys.stderr)
-            print(
-                "If the TV is reachable but auth is refused (MQTT code 5), check "
-                "that the TV's clock is correct (date/time, timezone and DST) - "
-                "credentials are time-based and a clock skew is rejected.",
-                file=sys.stderr,
-            )
+            if tv.login_rejected:
+                print(
+                    "The TV refused the login. Check that the TV's clock is "
+                    "correct (date/time, timezone and DST) - credentials are "
+                    "time-based and a clock skew is rejected. Otherwise try "
+                    "'tv auth clear', or --auth-mode static on older firmware.",
+                    file=sys.stderr,
+                )
+            else:
+                print("It may be off or unreachable.", file=sys.stderr)
             return 1
 
     elif args.action == "clear":
         # Keywords matter: delete_token's first parameter is device_id, so
         # (host, port) positionally matched nothing and cleared nothing while
         # still printing success.
+        # Pairings are stored by address; older ones by device ID.
+        cleared = storage.delete_token(host=host, port=port)
         if device_id:
-            cleared = storage.delete_token(device_id=device_id)
-        else:
-            cleared = storage.delete_token(host=host, port=port)
+            cleared = storage.delete_token(device_id=device_id) or cleared
         print(
             "Stored credentials cleared."
             if cleared
@@ -983,7 +962,7 @@ def cmd_auth(args):
                 return 1
             tv.disconnect()
         else:
-            print("Failed to connect to TV", file=sys.stderr)
+            print(_connect_error(tv), file=sys.stderr)
             return 1
 
     return 0
@@ -1016,6 +995,9 @@ def _quiet_mqtt_thread_excepthook(args):
                 "certificate (alert: certificate required).",
                 file=sys.stderr,
             )
+            hint = outdated_cert_hint(resolve_client_certs()[0])
+            if hint:
+                print(hint, file=sys.stderr)
         return
     _DEFAULT_THREAD_EXCEPTHOOK(args)
 
@@ -1050,7 +1032,7 @@ def main():
     # Volume
     p_vol = subparsers.add_parser("volume", aliases=["vol"], help="Volume control")
     p_vol.add_argument("action", choices=["up", "down", "mute", "set", "get"], help="Volume action")
-    p_vol.add_argument("amount", type=int, nargs="?", default=1, help="Amount (default: 1)")
+    p_vol.add_argument("amount", type=int, nargs="?", help="Steps for up and down (default: 1), or the level for set")
     p_vol.set_defaults(func=cmd_volume)
 
     # Key
@@ -1153,7 +1135,11 @@ def main():
         parser.print_help()
         return 0
 
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ValueError as e:  # An unknown TV, or none configured
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

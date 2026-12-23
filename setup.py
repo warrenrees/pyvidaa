@@ -39,7 +39,7 @@ setup(
     ],
     keywords="hisense myhisense vidaa tv mqtt smart-tv home-automation",
     install_requires=[
-        "paho-mqtt>=1.6.0",
+        "paho-mqtt>=1.6.0,!=2.0.0",
         "pyyaml>=6.0",
     ],
     entry_points={

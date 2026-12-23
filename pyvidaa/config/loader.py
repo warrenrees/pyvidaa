@@ -1,5 +1,6 @@
 """Configuration loading with YAML support, env overrides, and migration."""
 
+import copy
 import json
 import logging
 import os
@@ -60,6 +61,8 @@ ENV_MAPPINGS = {
     "LOG_LEVEL": ("options", "log_level"),
     "RECONNECT_INTERVAL": ("options", "reconnect_interval", int),
 }
+
+_MISSING = object()
 
 # Module-level cached config
 _cached_config: Optional[Dict] = None
@@ -191,8 +194,17 @@ def _migrate_legacy_config(config: Dict) -> Dict:
 
 
 def _apply_env_overrides(config: Dict) -> Dict:
-    """Apply environment variable overrides to config."""
+    """Apply environment variable overrides to config.
+
+    What each one replaced is kept in config["_env"], so that save_config() can
+    leave values such as MQTT_PASSWORD out of the file.
+    """
     default_tv_overrides = {}
+    env = config["_env"] = []
+
+    def override(section: Dict, path: tuple, key: str, value: Any):
+        env.append((path + (key,), value, section.get(key, _MISSING)))
+        section[key] = value
 
     for env_var, mapping in ENV_MAPPINGS.items():
         value = os.environ.get(env_var)
@@ -209,7 +221,7 @@ def _apply_env_overrides(config: Dict) -> Dict:
             if section == "_default_tv":
                 default_tv_overrides[key] = converted_value
             elif section in config:
-                config[section][key] = converted_value
+                override(config[section], (section,), key, converted_value)
             else:
                 _LOGGER.warning("Unknown config section: %s", section)
 
@@ -219,18 +231,42 @@ def _apply_env_overrides(config: Dict) -> Dict:
     # Apply default TV overrides
     if default_tv_overrides:
         default_tv = config.get("default_tv")
-        if default_tv and default_tv in config.get("tvs", {}):
-            config["tvs"][default_tv].update(default_tv_overrides)
+        if default_tv and default_tv not in config.get("tvs", {}):
+            default_tv = get_device_id_by_alias(config, default_tv)
+        if default_tv:
+            for key, value in default_tv_overrides.items():
+                override(config["tvs"][default_tv], ("tvs", default_tv), key, value)
         elif default_tv_overrides.get("host"):
             # Create a new TV entry from env vars
             host = default_tv_overrides["host"]
-            config["tvs"][host] = deep_merge(
+            tv_config = deep_merge(
                 _deep_copy_config(DEFAULT_TV_CONFIG),
                 default_tv_overrides
             )
-            config["default_tv"] = host
+            override(config["tvs"], ("tvs",), host, tv_config)
+            env[-1] = (("tvs", host), copy.deepcopy(tv_config), _MISSING)
+            override(config, (), "default_tv", host)
 
     return config
+
+
+def _without_env_overrides(config: Dict) -> Dict:
+    """Return a copy to save, with environment values put back as they were.
+
+    A value changed since loading is kept.
+    """
+    data = copy.deepcopy({k: v for k, v in config.items() if not k.startswith("_")})
+    for path, value, original in config.get("_env", []):
+        section = data
+        for part in path[:-1]:
+            section = section.get(part, {})
+        if section.get(path[-1], _MISSING) != value:
+            continue
+        if original is _MISSING:
+            del section[path[-1]]
+        else:
+            section[path[-1]] = original
+    return data
 
 
 def save_config(config: Dict, path: Optional[Path] = None) -> bool:
@@ -238,7 +274,8 @@ def save_config(config: Dict, path: Optional[Path] = None) -> bool:
 
     Args:
         config: Configuration dictionary to save
-        path: Destination path, or None for current directory
+        path: Destination path. If None, the file the config was loaded from,
+            or ./config.yaml if there was none.
 
     Returns:
         True if saved successfully
@@ -248,10 +285,9 @@ def save_config(config: Dict, path: Optional[Path] = None) -> bool:
         return False
 
     if path is None:
-        path = Path("config.yaml")
+        path = Path(config.get("_loaded_from") or "config.yaml")
 
-    # Remove internal metadata before saving
-    save_data = {k: v for k, v in config.items() if not k.startswith("_")}
+    save_data = _without_env_overrides(config)
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -357,10 +393,10 @@ def resolve_tv_id(id_or_alias: str) -> Optional[str]:
 
 
 def update_tv_config(device_id: str, updates: Dict) -> bool:
-    """Update configuration for a TV.
+    """Update configuration for a TV, adding it if it is not known.
 
     Args:
-        device_id: Device ID to update
+        device_id: Device ID or alias to update
         updates: Dict of fields to update
 
     Returns:
@@ -369,6 +405,7 @@ def update_tv_config(device_id: str, updates: Dict) -> bool:
     config = get_config()
     tvs = config.get("tvs", {})
 
+    device_id = resolve_tv_id(device_id) or device_id
     if device_id not in tvs:
         # Create new TV entry
         tvs[device_id] = _deep_copy_config(DEFAULT_TV_CONFIG)

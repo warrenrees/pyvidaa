@@ -274,6 +274,21 @@ class AsyncVidaaTV:
         return self._client.is_connected if self._client else False
 
     @property
+    def keyboard_open(self) -> Optional[bool]:
+        """Whether the on-screen keyboard is open, or None if never reported."""
+        return self._client.keyboard_open if self._client else None
+
+    @property
+    def keyboard_text(self) -> str:
+        """The text the TV last reported in the focused field."""
+        return self._client.keyboard_text if self._client else ""
+
+    @property
+    def login_rejected(self) -> bool:
+        """Whether the TV refused the last login, rather than being unreachable."""
+        return self._client.login_rejected if self._client else False
+
+    @property
     def auth_method(self) -> Optional[AuthMethod]:
         """The auth method in use - after connecting, the one that worked."""
         return self._client.auth_method if self._client else None
@@ -415,7 +430,8 @@ class AsyncVidaaTV:
         def _status():
             from .config import get_storage
 
-            return get_storage().get_token_status(
+            storage = self._init_kwargs["storage"] or get_storage()
+            return storage.get_token_status(
                 host=self._init_kwargs["host"],
                 port=self._init_kwargs["port"],
             )
@@ -501,6 +517,10 @@ class AsyncVidaaTV:
     async def async_mute(self) -> bool:
         """Toggle mute."""
         return await self._call("mute")
+
+    async def async_set_mute(self, muted: bool) -> bool:
+        """Mute or unmute (no key press if already in that state)."""
+        return await self._call("set_mute", muted)
 
     async def async_up(self) -> bool:
         """Navigate up."""
@@ -605,6 +625,10 @@ class AsyncVidaaTV:
         """
         return await self._call("get_state", timeout=timeout)
 
+    async def async_get_power(self, timeout: float = 3.0) -> Optional[bool]:
+        """Return True if the TV is on, False in standby, None if unknown."""
+        return await self._call("get_power", timeout=timeout)
+
     async def async_is_on(self) -> bool:
         """Check if TV is powered on.
 
@@ -647,6 +671,16 @@ class AsyncVidaaTV:
         """
         return await self._call("get_apps", timeout=timeout)
 
+    async def async_get_app_icons(
+        self, apps: List[dict], timeout: float = 5.0
+    ) -> Optional[List[dict]]:
+        """Ask for the icons of apps from async_get_apps()."""
+        return await self._call("get_app_icons", apps, timeout=timeout)
+
+    async def async_stop_casting(self) -> bool:
+        """Stop media being cast to the TV. Experimental."""
+        return await self._call("stop_casting")
+
     async def async_launch_app(
         self, app_name: str, check_state: bool = False
     ) -> bool:
@@ -686,7 +720,7 @@ class AsyncVidaaTV:
 
     def send_text(self, *args, **kwargs) -> bool:
         """Sync send_text (blocking)."""
-        return self._ensure_client().send_text(*args, **kwargs)
+        return self._run_sync(lambda: self._ensure_client().send_text(*args, **kwargs))
 
     def power(self) -> bool:
         """Sync power toggle (blocking)."""

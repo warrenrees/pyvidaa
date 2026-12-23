@@ -8,7 +8,7 @@ import sys
 
 from . import __version__
 from .bridge import VidaaMQTTMultiBridge
-from .config import expand_tv_configs, load_config
+from .config import expand_tv_configs, load_config, needs_uuid
 
 
 def validate_all(config: dict, scoped: list[dict]) -> list[str]:
@@ -25,7 +25,7 @@ def validate_all(config: dict, scoped: list[dict]) -> list[str]:
         host = tv.get("host")
         if not host:
             errors.append("A TV entry is missing 'host'")
-        elif not tv.get("uuid"):
+        elif needs_uuid(tv):
             errors.append(
                 f"{host}: no paired UUID - pair it first with "
                 f"'tv --ip {host} auth pair'"
