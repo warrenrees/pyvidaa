@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from functools import wraps
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
 import paho.mqtt.client as mqtt
 
@@ -51,6 +51,7 @@ from .topics import (
     TOPIC_GET_CAPABILITY,
     TOPIC_LAUNCH_APP,
     TOPIC_SEND_KEY,
+    TOPIC_SEND_TEXT,
     TOPIC_SET_SOURCE,
     TOPIC_SET_VOLUME,
     TOPIC_APPS_RESPONSE,
@@ -108,6 +109,8 @@ class AppNotFoundError(ValueError):
 
 class VidaaTV:
     """Client to control Hisense TV via MQTT."""
+
+    _SOURCE_RETRY_INTERVAL_SECONDS = 60.0
 
     def __init__(
         self,
@@ -237,6 +240,8 @@ class VidaaTV:
         self._state: dict = {}
         self._cached_volume: Optional[int] = None  # Cache volume from broadcasts
         self._cached_muted: bool = False  # Cache mute status from broadcasts
+        self._source_ids: Dict[str, str] = {}
+        self._source_ids_last_requested_at: Optional[float] = None
 
         # Track if we need to refresh token after connecting
         self._pending_token_refresh = False
@@ -1301,6 +1306,58 @@ class VidaaTV:
         topic = get_topic(TOPIC_SEND_KEY, self.client_id)
         return self._publish(topic, key)
 
+    @staticmethod
+    def _literal_token(char: str) -> str:
+        """Return the ``Lit_`` token the TV expects for a single character.
+
+        Args:
+            char: A single character to type.
+
+        Returns:
+            The token to publish, e.g. ``Lit_a`` or ``Lit_SPACE``.
+        """
+        specials = {" ": "Lit_SPACE", "\n": "Lit_ENTER", "\t": "Lit_TAB"}
+        return specials.get(char, f"Lit_{char}")
+
+    def send_text(
+        self,
+        text: str,
+        delay: float = 0.2,
+        clear_first: int = 0,
+        check_state: bool = False,
+    ) -> bool:
+        """Type text into the TV's on-screen keyboard, character by character.
+
+        A text field must already be focused on the TV (its on-screen keyboard
+        visible); this types into whatever field has focus. Each character is
+        sent as its own ``Lit_<char>`` token on the remote_service ``input``
+        action, because the TV has no bulk-text command.
+
+        Args:
+            text: The text to type.
+            delay: Seconds to wait between keystrokes. Too small a value can
+                overrun the TV's input handler and drop characters.
+            clear_first: Number of backspaces to send before typing, to clear
+                an existing value.
+            check_state: If True, do nothing when the TV is off.
+
+        Returns:
+            True if every token was published successfully.
+        """
+        if check_state and not self._is_tv_on():
+            _LOGGER.debug("TV is off. Text not sent.")
+            return False
+
+        topic = get_topic(TOPIC_SEND_TEXT, self.client_id)
+        success = True
+        for _ in range(max(0, clear_first)):
+            success = self._publish(topic, "Lit_BACKSPACE") and success
+            time.sleep(delay)
+        for char in text:
+            success = self._publish(topic, self._literal_token(char)) and success
+            time.sleep(delay)
+        return success
+
     def power(self) -> bool:
         """Toggle power."""
         return self.send_key("KEY_POWER")
@@ -1472,7 +1529,20 @@ class VidaaTV:
             List of source dicts or None if failed
         """
         topic = get_topic(TOPIC_GET_SOURCES, self.client_id)
-        return self._request(topic, timeout=timeout)
+        self._source_ids_last_requested_at = time.monotonic()
+        sources = self._request(topic, timeout=timeout)
+        if isinstance(sources, list):
+            source_ids = {}
+            for entry in sources:
+                if not isinstance(entry, dict) or entry.get("sourceid") is None:
+                    continue
+                source_id = str(entry["sourceid"])
+                for field in ("sourceid", "sourcename", "displayname", "name"):
+                    name = entry.get(field)
+                    if name is not None:
+                        source_ids[str(name).strip().lower()] = source_id
+            self._source_ids = source_ids
+        return sources
 
     def set_source(self, source: str, check_state: bool = False) -> bool:
         """Set input source.
@@ -1488,7 +1558,23 @@ class VidaaTV:
             print("TV is off. Command not sent.")
             return False
 
-        source_id = SOURCE_MAP.get(source.lower(), source)
+        source_name = source.strip().lower()
+        # Source IDs vary by TV: some use "4" for HDMI2, others use "HDMI2".
+        # Prefer the ID advertised by this TV, but keep the legacy mapping if
+        # its source list is unavailable.
+        if (
+            not self._source_ids
+            and not source_name.isdecimal()
+            and (
+                self._source_ids_last_requested_at is None
+                or time.monotonic() - self._source_ids_last_requested_at
+                >= self._SOURCE_RETRY_INTERVAL_SECONDS
+            )
+        ):
+            self.get_sources()
+        source_id = self._source_ids.get(
+            source_name, SOURCE_MAP.get(source_name, source)
+        )
         topic = get_topic(TOPIC_SET_SOURCE, self.client_id)
         return self._publish(topic, {"sourceid": source_id})
 
