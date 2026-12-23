@@ -1,7 +1,7 @@
 """Configuration loading with YAML support, env overrides, and migration."""
 
-import json
 import copy
+import json
 import logging
 import os
 from pathlib import Path
@@ -231,7 +231,9 @@ def _apply_env_overrides(config: Dict) -> Dict:
     # Apply default TV overrides
     if default_tv_overrides:
         default_tv = config.get("default_tv")
-        if default_tv and default_tv in config.get("tvs", {}):
+        if default_tv and default_tv not in config.get("tvs", {}):
+            default_tv = get_device_id_by_alias(config, default_tv)
+        if default_tv:
             for key, value in default_tv_overrides.items():
                 override(config["tvs"][default_tv], ("tvs", default_tv), key, value)
         elif default_tv_overrides.get("host"):

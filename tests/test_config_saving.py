@@ -48,9 +48,9 @@ def test_environment_values_are_used_but_not_saved(config_file, monkeypatch):
     monkeypatch.setenv("MQTT_PASSWORD", "secret")
     monkeypatch.setenv("MQTT_USERNAME", "someone")
     monkeypatch.setenv("TV_HOST", "10.0.0.77")
-    monkeypatch.setattr(loader, "CONFIG_SEARCH_PATHS", [config_file])
     config = loader.get_config()
-    config["default_tv"] = "10.0.0.5"  # TV_* apply to a default given by ID
+    # The default TV is given by its alias; it must not become a second TV.
+    assert [tv["host"] for tv in config["tvs"].values()] == ["10.0.0.77"]
     assert (config["mqtt"]["password"], config["mqtt"]["username"]) == ("secret", "someone")
 
     assert loader.update_tv_config("10.0.0.5", {"name": "Lounge"}) is True
@@ -63,9 +63,6 @@ def test_environment_values_are_used_but_not_saved(config_file, monkeypatch):
 
 
 def test_a_value_set_by_the_caller_replaces_the_environment(config_file, monkeypatch):
-    config = yaml.safe_load(config_file.read_text())
-    config["default_tv"] = "10.0.0.5"
-    config_file.write_text(yaml.safe_dump(config))
     monkeypatch.setenv("TV_MAC", "AA:BB:CC:DD:EE:03")
 
     loader.set_tv_mac("AA:BB:CC:DD:EE:04")

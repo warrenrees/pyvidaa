@@ -14,7 +14,7 @@ def tv(monkeypatch):
     tv = MagicMock()
     tv.connect.return_value = True
     monkeypatch.setattr(cli, "create_tv_client", lambda *a, **k: tv)
-    monkeypatch.setattr(cli, "get_default_tv", lambda: None)
+    monkeypatch.setattr(cli, "list_tvs", lambda: [])
     monkeypatch.setattr(cli.time, "sleep", lambda _: None)
     return tv
 
