@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a per-key `delay`, and maps space/newline/tab to `Lit_SPACE`/`Lit_ENTER`/
   `Lit_TAB`. There is no bulk-text command on the TV, so each character is sent
   individually.
+- `set_mute()` mutes or unmutes without guessing. `cached_muted` is `None` until
+  the TV reports its mute state.
+- `get_power()` returns `None` when the TV does not say whether it is on.
+- `login_rejected` tells a refused login from a TV that is off.
+- From the Vidaa app 1.02.007, and not yet confirmed on a TV: `keyboard_open`,
+  `keyboard_text`, `on_keyboard_change`, `on_sources_change`, `on_apps_change`,
+  `get_app_icons()`, `stop_casting()`, and more key codes.
 
 ### Changed
 
@@ -28,7 +35,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AsyncVidaaTV` runs one operation at a time. `async with` now closes the client
   for good; `async_close()` does the same explicitly.
 - Saved pairings skip protocol detection, which took about 30 seconds when the
-  TV was off.
+  TV was off. Detection itself now stops after about 12 seconds.
+- `wake_tv()` also sends the packets the Vidaa app does, to UDP port 33129, and
+  accepts several MAC addresses. It takes about half a second longer.
+- Bridge: a TV that is off stays `online`, so Home Assistant can turn it on.
+  `offline` means the bridge is stopped or the TV refuses its login.
+- Bridge: the `media_player` discovery message is gone, because Home Assistant
+  does not support it. Use `ha_vidaatv` for a media player.
+- Settings are saved to the file they were loaded from, not always
+  `./config.yaml`, and values from the environment are left out.
+- `discover_all()` returns only VIDAA TVs.
+- `tokens.json` is readable only by its owner.
+- paho-mqtt 2.0.0 is excluded; nothing could connect with it.
 
 ### Fixed
 
@@ -40,6 +58,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_token_status()` no longer fails on a saved record without an expiry.
 - An error while handling a command no longer stops the MQTT bridge from
   receiving further commands.
+- LEGACY TVs show a PIN when pairing, and the pairing is saved with the right
+  login method (#3). State and volume requests no longer open PIN dialogs on them.
+- Turning the TV on or off works on firmware that never answers a state request.
+- Volume from a soundbar on ARC/eARC is read, and a mute message no longer ends
+  `get_volume()` early.
+- Back sent `KEY_BACK` instead of `KEY_RETURNS` from the bridge and `tv key`, and
+  `KEY_FAST_FORWARD` and `KEY_REWIND` were sent as is.
+- Bridge: power and mute commands could do the opposite of what was asked, the
+  bridge did not reconnect after a dropped session, an open settings menu counted
+  as off, and `auth_mode` was ignored under `tvs:`.
+- `tv config list` and `config show` crashed once a TV was configured. `--ip` used
+  the default TV's details for `wake`, `on`, `auth` and `monitor`.
+- A damaged `tokens.json` is kept aside instead of being overwritten.
+- A malformed message no longer raises an error in the MQTT thread.
+- The Docker image can be built again.
 
 ## [2.3.0] - 2026-08-04
 
