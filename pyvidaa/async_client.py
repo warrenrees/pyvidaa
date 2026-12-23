@@ -502,6 +502,10 @@ class AsyncVidaaTV:
         """Toggle mute."""
         return await self._call("mute")
 
+    async def async_set_mute(self, muted: bool) -> bool:
+        """Mute or unmute (no key press if already in that state)."""
+        return await self._call("set_mute", muted)
+
     async def async_up(self) -> bool:
         """Navigate up."""
         return await self._call("up")
@@ -686,7 +690,7 @@ class AsyncVidaaTV:
 
     def send_text(self, *args, **kwargs) -> bool:
         """Sync send_text (blocking)."""
-        return self._ensure_client().send_text(*args, **kwargs)
+        return self._run_sync(lambda: self._ensure_client().send_text(*args, **kwargs))
 
     def power(self) -> bool:
         """Sync power toggle (blocking)."""

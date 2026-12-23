@@ -112,6 +112,11 @@ class VidaaTV:
 
     _SOURCE_RETRY_INTERVAL_SECONDS = 60.0
 
+    # volume_type values: the TV's speakers, and an external amplifier such as
+    # a soundbar on ARC/eARC. The TV reports whichever is in use.
+    _VOLUME_TYPES = (0, 1)
+    _VOLUME_TYPE_MUTE = 2
+
     def __init__(
         self,
         host: str,
@@ -239,7 +244,8 @@ class VidaaTV:
         self._last_response: Optional[dict] = None
         self._state: dict = {}
         self._cached_volume: Optional[int] = None  # Cache volume from broadcasts
-        self._cached_muted: bool = False  # Cache mute status from broadcasts
+        # Mute status from broadcasts, or None until the TV reports one
+        self._cached_muted: Optional[bool] = None
         self._source_ids: Dict[str, str] = {}
         self._source_ids_last_requested_at: Optional[float] = None
 
@@ -808,7 +814,7 @@ class VidaaTV:
         if msg.topic == TOPIC_HOTEL_MODE:
             try:
                 mode = json.loads(msg.payload.decode()).get("hotel_mode")
-            except (json.JSONDecodeError, AttributeError):
+            except (ValueError, AttributeError):
                 mode = None
             self._hotel_mode = mode
             _LOGGER.info("TV reported hotel mode: %s", mode)
@@ -823,7 +829,7 @@ class VidaaTV:
         if msg.topic.endswith("/ui_service/data/vidaa_app_connect"):
             try:
                 result = json.loads(msg.payload.decode()).get("connect_result")
-            except (json.JSONDecodeError, AttributeError):
+            except (ValueError, AttributeError):
                 result = None
             _LOGGER.debug("TV acknowledged vidaa_app_connect: %s", result)
             self._connect_ack_event.set()
@@ -850,7 +856,7 @@ class VidaaTV:
             elif "/volume" in msg.topic or "volumechange" in msg.topic:
                 _LOGGER.debug("Volume response on %s: %s", msg.topic, payload)
                 volume_type = payload.get("volume_type", 0)
-                if volume_type == 0:  # Main speaker volume
+                if volume_type in self._VOLUME_TYPES:
                     for field in ["volume_value", "volume", "value"]:
                         if field in payload:
                             try:
@@ -858,7 +864,7 @@ class VidaaTV:
                                 break
                             except (ValueError, TypeError):
                                 pass
-                elif volume_type == 2:  # Mute status (0=unmuted, 1=muted)
+                elif volume_type == self._VOLUME_TYPE_MUTE:  # 0=unmuted, 1=muted
                     mute_val = payload.get("volume_value", 0)
                     self._cached_muted = (mute_val == 1)
             # A state answer, whether broadcast to everyone or addressed to us
@@ -886,8 +892,8 @@ class VidaaTV:
                         self.on_auth_required()
                 if self.on_state_change:
                     self.on_state_change(payload)
-        except json.JSONDecodeError:
-            _LOGGER.debug("Ignoring malformed JSON on %s", msg.topic)
+        except ValueError:  # Bad JSON, or not UTF-8
+            _LOGGER.debug("Ignoring malformed payload on %s", msg.topic)
 
     def _handle_auth_response(self, payload: dict):
         """Handle authentication response from TV.
@@ -1003,6 +1009,10 @@ class VidaaTV:
 
     def _capture_response(self, topic, payload):
         # Called by the MQTT thread: never acquire the operation lock here.
+        # Mute changes share the volume topic, and TVs send one alongside the
+        # volume. It must not be taken as the answer to getvolume.
+        if isinstance(payload, dict) and payload.get("volume_type") == self._VOLUME_TYPE_MUTE:
+            return
         with self._response_lock:
             if topic in self._expected_response_topics and not self._response_event.is_set():
                 self._last_response = payload
@@ -1491,9 +1501,8 @@ class VidaaTV:
         topic = get_topic(TOPIC_GET_VOLUME, self.client_id)
         response = self._request(topic, timeout=timeout)
         if response:
-            # Only use main speaker volume (volume_type 0)
             volume_type = response.get("volume_type", 0)
-            if volume_type == 0:
+            if volume_type in self._VOLUME_TYPES:
                 for field in ["volume_value", "volume", "value"]:
                     if field in response:
                         try:
@@ -1516,8 +1525,25 @@ class VidaaTV:
 
     @property
     def is_muted(self) -> bool:
-        """Get mute status from broadcasts."""
-        return self._cached_muted
+        """Get mute status from broadcasts (False until the TV reports one)."""
+        return bool(self._cached_muted)
+
+    def set_mute(self, muted: bool) -> bool:
+        """Mute or unmute, pressing the mute toggle only if it is needed.
+
+        The TV reports mute only when it changes. Until it has, it is assumed
+        to be unmuted.
+
+        Returns:
+            True if the TV is already in that state or the key was sent
+        """
+        if self.is_muted == muted:
+            return True
+        if not self.mute():
+            return False
+        # Not every TV confirms with a broadcast; one that does overrides this.
+        self._cached_muted = muted
+        return True
 
     def set_volume(self, level: int, check_state: bool = False) -> bool:
         """Set volume level.
