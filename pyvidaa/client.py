@@ -17,7 +17,6 @@ import paho.mqtt.client as mqtt
 
 _LOGGER = logging.getLogger(__name__)
 
-from .keys import key_code
 from .config import (
     AUTH_MODE_DYNAMIC,
     AUTH_MODE_STATIC,
@@ -31,7 +30,7 @@ from .config import (
 )
 from .certs import MISSING_CERT_HELP, bundled_ca_path, resolve_client_certs
 from .credentials import generate_credentials
-from .keys import ALL_KEYS
+from .keys import key_code
 from .protocol import AuthMethod, detect_protocol, get_auth_method, get_auth_method_order
 from .topics import (
     APPS,
@@ -1104,11 +1103,12 @@ class VidaaTV:
     def _is_tokenless_auth(self) -> bool:
         """Whether the current auth method belongs to pre-token firmware.
 
-        Deliberately narrow: on newer firmware a missing token is a real
-        failure, and treating it as success would leave a client that cannot
-        reconnect.
+        Only STATIC. A LEGACY TV pairs like newer ones: it shows a PIN after
+        vidaa_app_connect and issues a token (seen on an 85U7H, protocol 3160).
+        A missing token there is a real failure, and treating it as success
+        would leave a client that cannot reconnect.
         """
-        return self._auth_method in (AuthMethod.STATIC, AuthMethod.LEGACY)
+        return self._auth_method == AuthMethod.STATIC
 
     def _request_token(self, refresh_token: str = ""):
         """Request access token (new or refreshed).
