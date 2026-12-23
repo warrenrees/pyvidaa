@@ -14,9 +14,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application
-COPY hisense_tv/ ./hisense_tv/
+COPY pyvidaa/ ./pyvidaa/
 COPY hisense2mqtt/ ./hisense2mqtt/
-COPY certs/ ./certs/
+
+# The client certificate is not included: mount it at /app/certs
 
 # Default config location
 ENV CONFIG_PATH=/app/config.yaml
