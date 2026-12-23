@@ -6,6 +6,9 @@ Supports backwards compatibility with host:port keys from legacy storage.
 
 import json
 import logging
+import os
+import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -38,16 +41,60 @@ class TokenStorage:
         if not self.storage_path.exists():
             return {}
         try:
-            with open(self.storage_path, "r") as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
+            with open(self.storage_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+            problem = "not a JSON object"
+        except ValueError as e:
+            problem = e
+        except OSError as e:
+            _LOGGER.warning("Cannot read %s: %s", self.storage_path, e)
             return {}
+        _LOGGER.warning("Ignoring damaged token file %s: %s", self.storage_path, problem)
+        return {}
+
+    def _keep_damaged_file(self):
+        """Copy a damaged token file aside, so saving does not destroy it."""
+        try:
+            with open(self.storage_path, "r", encoding="utf-8") as f:
+                if isinstance(json.load(f), dict):
+                    return
+        except FileNotFoundError:
+            return
+        except ValueError:
+            pass
+        backup = self.storage_path.with_name(
+            f"{self.storage_path.name}.damaged-{int(time.time())}"
+        )
+        shutil.copyfile(self.storage_path, backup)
+        os.chmod(backup, 0o600)
+        _LOGGER.warning("Kept the damaged token file as %s", backup)
 
     def _save_all(self, data: Dict[str, Any]):
-        """Save all tokens to storage."""
+        """Save all tokens to storage, readable by the current user only.
+
+        Written to a temporary file first, so an interrupted save cannot leave
+        half a file. If an existing file cannot be read at all, this raises.
+        """
         self._ensure_storage_dir()
-        with open(self.storage_path, "w") as f:
-            json.dump(data, f, indent=2)
+        self._keep_damaged_file()
+        # Follow a symlink rather than replacing it.
+        target = self.storage_path.resolve()
+        # mkstemp creates the file with mode 0600.
+        fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp, target)
+        except OSError:
+            # A single file mounted into a container cannot be replaced.
+            with open(target, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.chmod(target, 0o600)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     def _find_token(self, device_id: Optional[str] = None, host: Optional[str] = None, port: int = DEFAULT_PORT) -> tuple:
         """Find token by device_id or host:port.

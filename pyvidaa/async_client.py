@@ -420,7 +420,8 @@ class AsyncVidaaTV:
         def _status():
             from .config import get_storage
 
-            return get_storage().get_token_status(
+            storage = self._init_kwargs["storage"] or get_storage()
+            return storage.get_token_status(
                 host=self._init_kwargs["host"],
                 port=self._init_kwargs["port"],
             )
