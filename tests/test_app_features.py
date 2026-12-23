@@ -136,3 +136,14 @@ def test_a_list_is_sent_as_json(tv):
 
     assert tv._publish("topic", apps) is True
     assert json.loads(tv._client.publish.call_args.args[1]) == apps
+
+
+def test_stored_keyboard_messages_are_ignored(tv):
+    """The TV's broker replays the last one, however old, to each new connection."""
+    tv.on_keyboard_change = MagicMock()
+    for topic, payload in ((topics.TOPIC_KEYBOARD, b"1"),
+                           (topics.TOPIC_KEYBOARD_TEXT_UI, b'{"vkb_status": 1, "input_data": "old"}')):
+        tv._on_message(None, None, SimpleNamespace(topic=topic, payload=payload, retain=True))
+
+    assert (tv.keyboard_open, tv.keyboard_text) == (None, "")
+    tv.on_keyboard_change.assert_not_called()

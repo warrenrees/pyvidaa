@@ -953,6 +953,10 @@ class VidaaTV:
 
     def _handle_keyboard(self, msg):
         """Record whether the on-screen keyboard is open, and its text."""
+        # On connecting, the broker replays the last message it stored. That can
+        # be old: it said "open" with the TV on its home screen.
+        if getattr(msg, "retain", False):
+            return
         raw = msg.payload.decode("utf-8", errors="replace")
         if msg.topic == TOPIC_KEYBOARD:
             # The app only tests whether the message contains a 1.

@@ -381,7 +381,8 @@ Experimental: taken from the Vidaa app and not yet confirmed on a TV.
 ### Keyboard
 
 `keyboard_open` is `True` while the on-screen keyboard is showing, and `None` if
-the TV has never reported it. `keyboard_text` is the text in the field.
+the TV has not reported it since connecting. `keyboard_text` is the text in the
+field. The keyboard in YouTube's search was not reported on the TV tested.
 
 ### Callbacks
 
