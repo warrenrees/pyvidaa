@@ -55,8 +55,13 @@ mosquitto_pub -h localhost -t "hisense2mqtt/10_0_0_194/set/volume" -m "0"
 
 | Payload | Action |
 |---------|--------|
-| `ON` | Toggle mute (mutes if unmuted) |
-| `OFF` | Toggle mute (unmutes if muted) |
+| `ON` | Mute |
+| `OFF` | Unmute |
+| `TOGGLE` | Switch between the two |
+
+The TV only has a mute toggle, and reports mute only when it changes. If the TV
+was muted before the bridge started, the first command can be the wrong way
+round.
 
 **Example:**
 ```bash
@@ -198,8 +203,8 @@ mosquitto_pub -h localhost -t "hisense2mqtt/10_0_0_194/set/app" -m "youtube"
 
 | Value | Meaning |
 |-------|---------|
-| `online` | Bridge connected to TV |
-| `offline` | Bridge disconnected from TV |
+| `online` | Bridge is running. The TV may be off |
+| `offline` | Bridge is stopped, or the TV refuses its login |
 
 ## Home Assistant Discovery Topics
 

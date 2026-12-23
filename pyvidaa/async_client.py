@@ -625,6 +625,10 @@ class AsyncVidaaTV:
         """
         return await self._call("get_state", timeout=timeout)
 
+    async def async_get_power(self, timeout: float = 3.0) -> Optional[bool]:
+        """Return True if the TV is on, False in standby, None if unknown."""
+        return await self._call("get_power", timeout=timeout)
+
     async def async_is_on(self) -> bool:
         """Check if TV is powered on.
 

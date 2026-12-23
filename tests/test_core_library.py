@@ -1102,6 +1102,7 @@ def test_power_off_does_not_toggle_a_tv_that_is_not_answering():
     client._connected = True
     sent = []
     client._publish = lambda topic, payload="": sent.append(topic) or True
+    client.get_tv_info = lambda timeout: None  # covered in test_power_and_status
 
     assert client.power_off() is False
     assert not any("sendkey" in topic for topic in sent)
@@ -1113,6 +1114,7 @@ def test_power_on_does_not_toggle_when_the_tv_is_silent():
     client._connected = True
     sent = []
     client._publish = lambda topic, payload="": sent.append(topic) or True
+    client.get_tv_info = lambda timeout: None  # covered in test_power_and_status
 
     assert client.power_on() is False
     assert not any("sendkey" in topic for topic in sent)

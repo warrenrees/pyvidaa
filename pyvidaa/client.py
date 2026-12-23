@@ -1363,9 +1363,9 @@ class VidaaTV:
         Returns:
             True if TV is on, False if off or unreachable
         """
-        return self._read_power(timeout) is True
+        return self.get_power(timeout) is True
 
-    def _read_power(self, timeout: float = 3.0) -> Optional[bool]:
+    def get_power(self, timeout: float = 3.0) -> Optional[bool]:
         """Return True if the TV is on, False in standby, None if unknown.
 
         Some firmware never answers gettvstate and only broadcasts changes, so
@@ -1477,7 +1477,7 @@ class VidaaTV:
         Returns:
             True if command sent or TV already on; False if its state is unknown.
         """
-        is_on = self._read_power()
+        is_on = self.get_power()
         if is_on is False:
             return self.send_key("KEY_POWER")
         elif is_on:
@@ -1501,7 +1501,7 @@ class VidaaTV:
             True if command sent or TV already off. False if the state could not
             be read, in which case nothing was sent.
         """
-        is_on = self._read_power()
+        is_on = self.get_power()
         if is_on:
             return self.send_key("KEY_POWER")
         elif is_on is False:
@@ -1611,6 +1611,11 @@ class VidaaTV:
     def is_muted(self) -> bool:
         """Get mute status from broadcasts (False until the TV reports one)."""
         return bool(self._cached_muted)
+
+    @property
+    def cached_muted(self) -> Optional[bool]:
+        """Mute status from broadcasts, or None until the TV reports one."""
+        return self._cached_muted
 
     def set_mute(self, muted: bool) -> bool:
         """Mute or unmute, pressing the mute toggle only if it is needed.
