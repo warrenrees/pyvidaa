@@ -193,3 +193,24 @@ def test_broker_reconnect_republishes_what_is_known(bridge):
     bridge._power_state = "ON"
     bridge._on_broker_connect(MagicMock(), None, None, 0)
     assert bridge.published[1:] == [("available", "online"), ("power", "ON")]
+
+
+def test_poll_does_not_undo_a_power_command(bridge):
+    """The TV took over a second to report the change; its old state is stale."""
+    bridge._tv.power_on.return_value = True
+    bridge._tv.state = {"statetype": "fake_sleep_0"}
+    bridge._handle_command("power", "ON")
+    _poll_once(bridge)
+    assert ("power", "OFF") not in bridge.published
+
+    bridge._on_tv_state_change({"statetype": "fake_sleep_0"})  # reported just now
+    assert bridge.published[-2:] == [("power", "OFF"), ("app", "Off")]
+
+
+def test_poll_reports_the_state_again_once_settled(bridge, monkeypatch):
+    bridge._tv.power_on.return_value = True
+    bridge._tv.state = {"statetype": "fake_sleep_0"}
+    bridge._handle_command("power", "ON")
+    monkeypatch.setattr(bridge_module, "POWER_SETTLE_SECONDS", 0)
+    _poll_once(bridge)
+    assert ("power", "OFF") in bridge.published

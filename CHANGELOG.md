@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bridge: power and mute commands could do the opposite of what was asked, the
   bridge did not reconnect after a dropped session, an open settings menu counted
   as off, and `auth_mode` was ignored under `tvs:`.
+- Bridge: power no longer flips back for a moment after a power command.
 - `tv config list` and `config show` crashed once a TV was configured. `--ip` used
   the default TV's details for `wake`, `on`, `auth` and `monitor`.
 - A damaged `tokens.json` is kept aside instead of being overwritten.

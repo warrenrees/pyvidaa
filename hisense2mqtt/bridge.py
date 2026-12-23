@@ -28,6 +28,10 @@ from .discovery import (
 logger = logging.getLogger(__name__)
 
 
+# After a power command, how long a poll may still see the TV's old state.
+POWER_SETTLE_SECONDS = 5
+
+
 def _ipv4_broadcast_subnet(host: str) -> Optional[str]:
     """Return the /24 subnet prefix (e.g. "10.0.0") for an IPv4 host.
 
@@ -58,6 +62,7 @@ class VidaaMQTTBridge:
 
         # State tracking
         self._power_state: Optional[str] = None  # Unknown until the TV reports it
+        self._power_sent_at = float("-inf")
         self._volume = 0
         self._mute = False
         self._source = "unknown"
@@ -252,6 +257,7 @@ class VidaaMQTTBridge:
                 # Some TVs need the key after WoL. It is a toggle, so
                 # power_on() sends it only if the TV reports standby.
                 if self._tv.power_on():
+                    self._power_sent_at = time.monotonic()
                     self._set_power("ON")
                 else:
                     logger.warning("TV did not say whether it is on; power key not sent")
@@ -259,6 +265,7 @@ class VidaaMQTTBridge:
         elif payload == "OFF":
             if self._ensure_tv_connected():
                 if self._tv.power_off():
+                    self._power_sent_at = time.monotonic()
                     self._set_power("OFF")
                 else:
                     logger.warning("TV did not say whether it is on; power key not sent")
@@ -605,7 +612,9 @@ class VidaaMQTTBridge:
                     # state but no details (statetype, app, etc) yet
                     power = self._tv.get_power(timeout=3)
                     state = self._tv.state
-                    if state:
+                    if time.monotonic() - self._power_sent_at < POWER_SETTLE_SECONDS:
+                        logger.debug("Poll: waiting for the TV to report the power change")
+                    elif state:
                         logger.info(f"Poll: statetype={state.get('statetype')}, name={state.get('name', 'N/A')}")
                         self._process_state(state)
                     elif power is not None:
