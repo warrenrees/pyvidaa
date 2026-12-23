@@ -274,6 +274,11 @@ class AsyncVidaaTV:
         return self._client.is_connected if self._client else False
 
     @property
+    def login_rejected(self) -> bool:
+        """Whether the TV refused the last login, rather than being unreachable."""
+        return self._client.login_rejected if self._client else False
+
+    @property
     def auth_method(self) -> Optional[AuthMethod]:
         """The auth method in use - after connecting, the one that worked."""
         return self._client.auth_method if self._client else None

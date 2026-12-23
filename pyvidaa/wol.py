@@ -1,8 +1,10 @@
 """Wake-on-LAN support for Hisense TV."""
 
+import logging
 import socket
-import struct
 from typing import Optional
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def create_magic_packet(mac_address: str) -> bytes:
@@ -54,7 +56,7 @@ def send_wol(mac_address: str, broadcast: str = "255.255.255.255", port: int = 9
 
         return True
     except Exception as e:
-        print(f"WoL error: {e}")
+        _LOGGER.warning("Wake-on-LAN packet to %s:%s failed: %s", broadcast, port, e)
         return False
 
 

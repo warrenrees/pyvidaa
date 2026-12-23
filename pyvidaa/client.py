@@ -214,6 +214,7 @@ class VidaaTV:
         # the TV is off or unreachable, and retrying other auth methods there
         # would just multiply the connect timeout.
         self._last_connack_rc: Optional[int] = None
+        self._login_rejected = False
         self._response_event = threading.Event()
         self._operation_lock = threading.RLock()
         self._response_lock = threading.Lock()
@@ -552,6 +553,7 @@ class VidaaTV:
                 pass
             self._connected = False
             self._last_connack_rc = None
+            self._login_rejected = False
 
             # Paho's TCP timeout is separate from our CONNACK wait below.
             self._client.connect_timeout = timeout
@@ -679,6 +681,9 @@ class VidaaTV:
     def _on_connect(self, client, userdata, flags, rc):
         """Handle connection callback."""
         self._last_connack_rc = rc
+        # Not reset between fallback attempts, so a rejection stays visible
+        # even if a later attempt fails for another reason.
+        self._login_rejected = rc in (4, 5) or (self._login_rejected and rc != 0)
         if rc == 0:
             self._connected = True
             _LOGGER.info("Connected to TV at %s:%s", self.host, self.port)
@@ -1293,10 +1298,24 @@ class VidaaTV:
         Returns:
             True if TV is on, False if off or unreachable
         """
+        return self._read_power(timeout) is True
+
+    def _read_power(self, timeout: float = 3.0) -> Optional[bool]:
+        """Return True if the TV is on, False in standby, None if unknown.
+
+        Some firmware never answers gettvstate and only broadcasts changes, so
+        a fresh connection knows nothing. gettvinfo is answered there and says
+        the same thing: fake_sleep_state 0 is standby (as in fake_sleep_0).
+        """
         state = self.get_state(timeout=timeout)
-        if is_sleeping(state):
-            return False
-        return state is not None
+        if state:
+            return not is_sleeping(state)
+        if not self._connected:
+            return None
+        info = self.get_tv_info(timeout=timeout)
+        if isinstance(info, dict) and info.get("fake_sleep_state") is not None:
+            return str(info["fake_sleep_state"]) != "0"
+        return None
 
     def is_on(self) -> bool:
         """Check if TV is currently powered on.
@@ -1393,10 +1412,10 @@ class VidaaTV:
         Returns:
             True if command sent or TV already on; False if its state is unknown.
         """
-        state = self.get_state(timeout=3.0)
-        if is_sleeping(state):
+        is_on = self._read_power()
+        if is_on is False:
             return self.send_key("KEY_POWER")
-        elif state:
+        elif is_on:
             _LOGGER.debug("TV is already on.")
             return True
         else:
@@ -1417,10 +1436,10 @@ class VidaaTV:
             True if command sent or TV already off. False if the state could not
             be read, in which case nothing was sent.
         """
-        state = self.get_state(timeout=3.0)
-        if state and not is_sleeping(state):
+        is_on = self._read_power()
+        if is_on:
             return self.send_key("KEY_POWER")
-        elif state:
+        elif is_on is False:
             _LOGGER.debug("TV is already off.")
             return True
         else:
@@ -1556,7 +1575,7 @@ class VidaaTV:
             True if sent successfully
         """
         if check_state and not self._is_tv_on():
-            print("TV is off. Command not sent.")
+            _LOGGER.debug("TV is off. Command not sent.")
             return False
 
         level = max(0, min(100, level))
@@ -1597,7 +1616,7 @@ class VidaaTV:
             True if sent successfully
         """
         if check_state and not self._is_tv_on():
-            print("TV is off. Command not sent.")
+            _LOGGER.debug("TV is off. Command not sent.")
             return False
 
         source_name = source.strip().lower()
@@ -1741,7 +1760,7 @@ class VidaaTV:
             True if sent successfully
         """
         if check_state and not self._is_tv_on():
-            print("TV is off. Command not sent.")
+            _LOGGER.debug("TV is off. Command not sent.")
             return False
 
         # If passed a dict, use it directly
@@ -1792,6 +1811,15 @@ class VidaaTV:
     def is_connected(self) -> bool:
         """Check if connected to TV."""
         return self._connected
+
+    @property
+    def login_rejected(self) -> bool:
+        """Whether the last connect() reached the TV but was refused (code 4 or 5).
+
+        False after a failure means the TV is off or unreachable, where trying
+        again later helps. True means the pairing or the login method is wrong.
+        """
+        return self._login_rejected
 
     @property
     def state(self) -> dict:
